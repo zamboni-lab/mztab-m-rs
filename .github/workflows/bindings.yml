@@ -35,9 +35,9 @@ jobs:
         run: rustup toolchain install
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
-          tool: cargo-deny@0.22.0
+          tool: cargo-deny@0.22.3
 
       - name: Run cargo deny on Python and R bindings
         run: ./mk local:bindings-deny

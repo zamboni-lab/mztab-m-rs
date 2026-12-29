@@ -14,7 +14,7 @@ indent-width = 2
 # its schema only on dystroy.org, so bacon.toml is formatted but not
 # schema-linted (docs/DEBT.md).
 [[schemas]]
-path = "https://raw.githubusercontent.com/nextest-rs/nextest/cargo-nextest-0.9.151/nextest-runner/jsonschemas/repo-config.json"
+path = "https://raw.githubusercontent.com/nextest-rs/nextest/cargo-nextest-0.9.154/nextest-runner/jsonschemas/repo-config.json"
 include = [".config/nextest.toml"]
 
 [[overrides]]

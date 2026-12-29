@@ -43,9 +43,9 @@ runs:
         restore-keys: ${{ runner.os }}-mk-tools-${{ inputs.tier }}-
 
     - name: Install cargo-binstall
-      uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
       with:
-        tool: cargo-binstall@1.30.0
+        tool: cargo-binstall@1.31.0
 
     - name: Install pinned tools (mk.versions)
       shell: bash

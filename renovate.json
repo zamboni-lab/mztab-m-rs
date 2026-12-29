@@ -11,7 +11,7 @@
   "minimumReleaseAge": "7 days",
   "packageRules": [
     {
-      "description": "wasm-bindgen-cli in mk.local stays in lockstep with crates/mztab-m-wasm/Cargo.toml (=0.2.130) via Dependabot",
+      "description": "wasm-bindgen-cli in mk.local stays in lockstep with crates/mztab-m-wasm/Cargo.toml (=0.2.131) via Dependabot",
       "matchFileNames": [
         "mk.local"
       ],
@@ -51,6 +51,17 @@
       ],
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v?(?<version>.*)$"
+    },
+    {
+      "description": "Git-pinned tools in mk.versions (built from source at an exact commit)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^mk\\.versions$/"
+      ],
+      "matchStrings": [
+        "# renovate: git-refs (?<depName>\\S+) (?<currentValue>\\S+)\\n[A-Z_]+=\"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs"
     },
     {
       "description": "Pinned stable toolchain",

@@ -80,7 +80,7 @@ impl<'a> ParsePool<'a> {
 }
 
 /// Adapts a `fmt::Write` sink to JSON-escape everything written to it.
-pub(crate) struct JsonEscaper<'a>(pub(crate) &'a mut dyn fmt::Write);
+pub(super) struct JsonEscaper<'a>(pub(super) &'a mut dyn fmt::Write);
 
 impl fmt::Write for JsonEscaper<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
@@ -116,7 +116,7 @@ pub fn write_string(out: &mut dyn fmt::Write, text: &str) -> fmt::Result {
 }
 
 /// Writes the JSON-escaped body of `text` without surrounding quotes.
-pub(crate) fn write_escaped(out: &mut dyn fmt::Write, text: &str) -> fmt::Result {
+pub(super) fn write_escaped(out: &mut dyn fmt::Write, text: &str) -> fmt::Result {
     let mut start = 0;
     for (idx, byte) in text.bytes().enumerate() {
         let esc = match byte {
