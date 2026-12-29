@@ -59,7 +59,7 @@ pub(crate) enum TopDoc<'a> {
 
 /// Parses a top-level JSCH JSON document, materializing only `metadata` and
 /// `comment` while validating and scanning table arrays for streaming decoding.
-pub(crate) fn parse_document(text: &str) -> Result<TopDoc<'_>, SyntaxError> {
+pub(super) fn parse_document(text: &str) -> Result<TopDoc<'_>, SyntaxError> {
     let mut p = Parser { text, at: 0 };
     p.space();
     if p.peek() != Some(b'{') {
@@ -735,7 +735,7 @@ fn number_len(text: &str) -> Option<usize> {
 }
 
 /// Whether `text` is exactly one JSON number.
-pub(crate) fn is_number(text: &str) -> bool {
+pub(super) fn is_number(text: &str) -> bool {
     number_len(text) == Some(text.len())
 }
 

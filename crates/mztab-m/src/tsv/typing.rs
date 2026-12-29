@@ -151,7 +151,7 @@ impl<'a> Pre<'a> {
 /// all-space) cell or a parse error gives [`Cell::Invalid`] and a finding;
 /// surrounding spaces give a warning. `explain` maps a parse error to a
 /// code, a byte offset inside the parsed text, and the detail.
-pub(crate) fn typed<'a, T, E>(
+pub(super) fn typed<'a, T, E>(
     cx: &mut Cx<'_>,
     raw: RawCell<'a>,
     spaces: Spaces,
@@ -251,7 +251,7 @@ pub(crate) fn publication_item<'a>(
 
 /// Maps a `TextError` in the suffix after the first `:` of a trimmed cell to
 /// a `TextCell` diagnostic tuple anchored past that colon.
-pub(crate) fn text_after_colon(raw: RawCell<'_>, t: TextError) -> (Code, usize, Detail) {
+fn text_after_colon(raw: RawCell<'_>, t: TextError) -> (Code, usize, Detail) {
     let at = raw
         .text
         .trim_start_matches(' ')

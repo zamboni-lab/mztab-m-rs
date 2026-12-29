@@ -408,11 +408,7 @@ impl<'a> JsonWriter<'a> {
         self.char('"');
     }
 
-    pub(super) fn write_array<T>(
-        &mut self,
-        items: &[T],
-        mut write_item: impl FnMut(&mut Self, &T),
-    ) {
+    fn write_array<T>(&mut self, items: &[T], mut write_item: impl FnMut(&mut Self, &T)) {
         self.write_array_iter(items, |w, item| write_item(w, item));
     }
 

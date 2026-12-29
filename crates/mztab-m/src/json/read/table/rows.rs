@@ -478,7 +478,7 @@ fn validate_opt_field(
     }
 }
 
-pub(super) fn opt_name_cow<'n, 'a>(opt: &'n Value<'a>) -> Option<&'n Cow<'a, str>> {
+fn opt_name_cow<'n, 'a>(opt: &'n Value<'a>) -> Option<&'n Cow<'a, str>> {
     match opt.get("identifier") {
         Some(Value::String(s)) => Some(s),
         _ => None,

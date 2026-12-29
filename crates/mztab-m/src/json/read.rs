@@ -88,7 +88,7 @@ impl LazyPath<'_> {
     }
 }
 
-pub(super) fn reanchor_findings(at: LazyPath<'_>, raw: Vec<Finding>, out: &mut Vec<Finding>) {
+fn reanchor_findings(at: LazyPath<'_>, raw: Vec<Finding>, out: &mut Vec<Finding>) {
     if raw.is_empty() {
         return;
     }
@@ -365,7 +365,7 @@ fn report_dup_key(findings: &mut Vec<Finding>, at: LazyPath<'_>, key: &str) {
 
 /// Reports keys not in `known`, and repeated keys (the first one is read).
 /// Uses a `u64` bitmask for up to 64 known keys so valid objects do not allocate.
-pub(super) fn unknown_key_names<'k>(
+fn unknown_key_names<'k>(
     keys: impl IntoIterator<Item = &'k str>,
     known: &[&str],
     at: LazyPath<'_>,

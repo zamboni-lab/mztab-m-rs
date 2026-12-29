@@ -33,13 +33,7 @@ use crate::value::cell::Cell;
 use crate::value::text::{Raw, Text};
 
 /// Types a metadata string via the TSV metadata typer and inserts it into `meta`.
-pub(super) fn insert_mtd_string(
-    key: MtdKey,
-    text: &str,
-    at: &Path,
-    meta: &mut Metadata<'_>,
-    cx: &mut ReadCx,
-) {
+fn insert_mtd_string(key: MtdKey, text: &str, at: &Path, meta: &mut Metadata<'_>, cx: &mut ReadCx) {
     if has_bad_tsv_chars(text, true) {
         cx.report(Code::JsonText, at, Detail::None);
         return;
@@ -63,7 +57,7 @@ fn insert_mtd_borrowed<'a>(
 }
 
 /// Inserts a decoded metadata value, reporting duplicate keys at `at`.
-pub(super) fn insert_mtd<'a>(
+fn insert_mtd<'a>(
     key: MtdKey,
     val: MtdValue<'a>,
     at: &Path,

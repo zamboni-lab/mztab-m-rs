@@ -2,7 +2,7 @@
 
 /// Calls `visit(offset, item)` for each `|`-separated item. With `brackets`,
 /// a `|` inside `[…]` or inside double quotes does not split (parameter lists).
-pub(crate) fn visit_list<'a>(text: &'a str, brackets: bool, mut visit: impl FnMut(usize, &'a str)) {
+pub(super) fn visit_list<'a>(text: &'a str, brackets: bool, mut visit: impl FnMut(usize, &'a str)) {
     let mut start = 0;
     let mut splitter = Splitter::new(brackets);
     for (at, byte) in text.bytes().enumerate() {

@@ -348,7 +348,7 @@ pub(super) fn cell_list_decimal<'a>(
     }
 }
 
-pub(super) fn cell_list_int<'a>(
+fn cell_list_int<'a>(
     node: Option<&Value<'a>>,
     is_last: bool,
     at: LazyPath<'_>,
@@ -491,13 +491,11 @@ fn decode_spectra_ref_obj<'a>(
     findings: &mut Vec<Finding>,
 ) -> Cell<'a, SpectraRef<'a>> {
     if let Some(id) = parse_positive_int(run).map(MsRunId::from) {
-        return reference.map_or_else(
-            || {
-                Cell::Value(SpectraRef {
-                    ms_run: id,
-                    reference: None,
-                })
-            },
+        return reference.map_or(
+            Cell::Value(SpectraRef {
+                ms_run: id,
+                reference: None,
+            }),
             |r_cow| {
                 let r = r_cow.as_ref();
                 let trimmed = r.trim_end_matches(' ');
