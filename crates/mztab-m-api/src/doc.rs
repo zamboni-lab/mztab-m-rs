@@ -1045,8 +1045,8 @@ impl<W: fmt::Write> DocumentStreamWriter<W> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Input`] if any metadata key/value or comment contains tabs or line breaks,
-    /// or [`Error::Write`] if the sink fails.
+    /// Returns [`Error::Input`] if any metadata key or value contains tabs or line breaks, if any
+    /// comment contains line breaks, or [`Error::Write`] if the sink fails.
     pub fn write_metadata(
         &mut self,
         metadata: &[(&str, &str)],
@@ -1167,7 +1167,7 @@ impl<W: fmt::Write> DocumentStreamWriter<W> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Input`] if any comment contains tabs/line breaks or [`Error::Write`] if writing fails.
+    /// Returns [`Error::Input`] if any comment contains line breaks or [`Error::Write`] if writing fails.
     pub fn finish(mut self, trailing_comments: &[&str]) -> Result<W, Error> {
         if !trailing_comments.is_empty() {
             if self.wrote_any {
