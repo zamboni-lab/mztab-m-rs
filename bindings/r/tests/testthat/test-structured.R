@@ -156,3 +156,20 @@ test_that("write_mztab preserves literal string NA distinct from NA_character_",
   js <- write_mztab(meta, sml = sml, format = "json")
   expect_identical(read_mztab(js, format = "json")$sml$chemical_name, c("NA", NA_character_))
 })
+
+test_that("read_mztab preserves empty, duplicate, reserved, and zero-column headers", {
+  odd <- "SMH\tSML_ID\t\trow.names\tstringsAsFactors\tcheck.names\tSML_ID\nSML\t1\ta\tb\tc\td\t2\n"
+  doc <- read_mztab(odd)
+  expect_true(is.data.frame(doc$sml))
+  expect_identical(
+    names(doc$sml),
+    c("SML_ID", "", "row.names", "stringsAsFactors", "check.names", "SML_ID")
+  )
+  expect_identical(nrow(doc$sml), 1L)
+  expect_identical(doc$sml[[2L]], "a")
+  expect_identical(doc$sml[["row.names"]], "b")
+
+  empty_hdr <- read_mztab("SMH\nSML\nSML\n")
+  expect_true(is.data.frame(empty_hdr$sml))
+  expect_identical(dim(empty_hdr$sml), c(2L, 0L))
+})

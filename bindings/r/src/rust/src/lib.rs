@@ -70,7 +70,14 @@ fn table_to_robj(table: &TableData) -> Result<Robj> {
         .iter()
         .map(|c| Robj::from(text(c.values.iter().map(Option::as_deref))))
         .collect();
-    Ok(List::from_names_and_values(names, cols)?.into())
+    let nrows = i32::try_from(table.nrows).map_err(|_| {
+        Error::Other("table row count exceeds R data.frame limit (2^31 - 1)".to_owned())
+    })?;
+    Ok(list!(
+        columns = List::from_names_and_values(names, cols)?,
+        nrows = nrows
+    )
+    .into())
 }
 
 fn doc_to_list(doc: &DocumentData) -> Result<List> {
@@ -292,19 +299,7 @@ fn validate(
             "`vocabularies` must be a character vector without NA or an `mztabm_vocabularies` object".to_owned(),
         ));
     };
-    let column = |f: fn(&mztab_m_api::Record) -> Option<&str>| text_column(&records, f);
-    Ok(list!(
-        code = column(|r| Some(r.code)),
-        severity = column(|r| Some(r.severity)),
-        layer = column(|r| Some(r.layer)),
-        line = integers(records.iter().map(|r| r.line)),
-        column = integers(records.iter().map(|r| r.column)),
-        cell = integers(records.iter().map(|r| r.cell)),
-        location = column(|r| Some(r.location.as_str())),
-        summary = column(|r| Some(r.summary)),
-        detail = column(|r| r.detail.as_deref()),
-        spec = column(|r| Some(r.spec.as_str()))
-    ))
+    Ok(records_to_list(&records))
 }
 
 fn text_column(

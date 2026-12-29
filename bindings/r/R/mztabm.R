@@ -26,14 +26,28 @@ check_opt_string <- function(x, arg) {
 
 check_format <- function(format) check_opt_string(format, "format")
 
+as_df <- function(cols, nrows = if (length(cols)) length(cols[[1L]]) else 0L) {
+  if (is.null(names(cols))) {
+    names(cols) <- character()
+  }
+  structure(cols, class = "data.frame", row.names = .set_row_names(as.integer(nrows)))
+}
+
+as_table_df <- function(tbl) {
+  if (is.null(tbl)) {
+    return(NULL)
+  }
+  as_df(tbl$columns, tbl$nrows)
+}
+
 as_doc_list <- function(raw) {
   list(
-    metadata = as.data.frame(raw$metadata, stringsAsFactors = FALSE),
-    sml = if (is.null(raw$sml)) NULL else as.data.frame(raw$sml, stringsAsFactors = FALSE, check.names = FALSE),
-    smf = if (is.null(raw$smf)) NULL else as.data.frame(raw$smf, stringsAsFactors = FALSE, check.names = FALSE),
-    sme = if (is.null(raw$sme)) NULL else as.data.frame(raw$sme, stringsAsFactors = FALSE, check.names = FALSE),
+    metadata = as_df(raw$metadata),
+    sml = as_table_df(raw$sml),
+    smf = as_table_df(raw$smf),
+    sme = as_table_df(raw$sme),
     comments = raw$comments,
-    findings = as.data.frame(raw$findings, stringsAsFactors = FALSE)
+    findings = as_df(raw$findings)
   )
 }
 
@@ -108,7 +122,7 @@ validate <- function(text, vocabularies = character(), layer = "semantic",
     levels <- character()
   }
   columns <- mztabm_validate(as_text(text), vocabularies, layer, codes, levels, check_format(format))
-  as.data.frame(columns, stringsAsFactors = FALSE)
+  as_df(columns)
 }
 
 #' Parse an mzTab-M document into structured tables
@@ -250,7 +264,7 @@ inspect <- function(text, format = NULL) {
 #'
 #' @return A data frame: `code`, `layer`, `requirement`, `summary`, `spec`.
 #' @export
-codes <- function() as.data.frame(mztabm_codes(), stringsAsFactors = FALSE)
+codes <- function() as_df(mztabm_codes())
 
 #' The pinned mzTab-M specification commit
 #'
