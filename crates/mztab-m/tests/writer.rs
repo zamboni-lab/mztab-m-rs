@@ -281,6 +281,80 @@ fn unwritable_values_are_refused() {
     );
 }
 
+#[test]
+fn edge_whitespace_values_are_refused() {
+    let mut m = MzTab::default();
+    // Asymmetric spaces that survive read-back are allowed; lossy edge whitespace is refused.
+    let param = Param::parse("[UO, UO:0000010, second, ]").expect("valid param");
+    m.metadata.colunit_small_molecule = vec![Cell::Value(ColUnit {
+        column: text(" a"),
+        param: param.clone(),
+    })];
+    assert_eq!(
+        unwritable(&m),
+        Some("a unit column name starting with a space"),
+        "leading space in colunit column"
+    );
+    m.metadata.colunit_small_molecule = vec![Cell::Value(ColUnit {
+        column: text("a "),
+        param,
+    })];
+    let cu_tsv = to_string(&m).expect("trailing space in colunit column is writable");
+    assert_eq!(
+        without_layout(parse(&cu_tsv).mztab),
+        m,
+        "colunit trailing space round-trips"
+    );
+    m.metadata.colunit_small_molecule.clear();
+
+    let pub_id = mztab_m::PublicationId::new(1).expect("nz");
+    m.metadata.publication.insert(
+        pub_id,
+        Cell::Value(vec![Cell::Value(mztab_m::PublicationItem {
+            kind: mztab_m::PublicationKind::Doi,
+            accession: mztab_m::PartText::new("10.1/x ").expect("part"),
+        })]),
+    );
+    assert_eq!(
+        unwritable(&m),
+        Some("a publication accession ending with a space"),
+        "trailing space in publication accession"
+    );
+    m.metadata.publication.insert(
+        pub_id,
+        Cell::Value(vec![Cell::Value(mztab_m::PublicationItem {
+            kind: mztab_m::PublicationKind::Doi,
+            accession: mztab_m::PartText::new(" 10.1/x").expect("part"),
+        })]),
+    );
+    let pub_tsv = to_string(&m).expect("leading space in publication accession is writable");
+    assert_eq!(
+        without_layout(parse(&pub_tsv).mztab),
+        m,
+        "publication leading space round-trips"
+    );
+    m.metadata.publication = mztab_m::IndexMap::new();
+
+    for bad_ref in [" scan=1", "scan=1 "] {
+        let mut sme = parse("SEH\tSME_ID\tspectra_ref\nSME\t1\tms_run[1]\n")
+            .mztab
+            .sme
+            .expect("sme");
+        if let Some(row) = sme.rows.first_mut() {
+            row.spectra_ref = Cell::Value(vec![Cell::Value(mztab_m::SpectraRef {
+                ms_run: mztab_m::MsRunId::new(1).expect("nz"),
+                reference: Some(mztab_m::PartText::new(bad_ref).expect("part")),
+            })]);
+        }
+        m.sme = Some(sme);
+        assert_eq!(
+            unwritable(&m),
+            Some("a spectrum reference with leading or trailing whitespace"),
+            "edge whitespace in spectra_ref ({bad_ref:?})"
+        );
+    }
+}
+
 /// The writer splits lists exactly as the reader does: a `|` inside an open
 /// `[` or `"` of a parameter list belongs to its item.
 #[test]

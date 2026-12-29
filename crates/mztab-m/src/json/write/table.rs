@@ -19,6 +19,7 @@ use crate::value::cell::Cell;
 use crate::value::decimal::Decimal;
 use crate::value::text::{Raw, Text};
 use crate::write::error::WriteError;
+use crate::write::render::bad_spectra_ref_reason;
 
 /// A row that can validate and stream its typed cells directly to JSON.
 pub(super) trait JsonRow<'a> {
@@ -233,6 +234,9 @@ impl<'a> JsonRow<'a> for SmeRow<'a> {
                 check_opt_invalid(line, self.theoretical_mass_to_charge.invalid(), ends)
             }
             SmeColumn::SpectraRef => check_list_cell(line, &self.spectra_ref, false, ends, |sr| {
+                if let Some(reason) = bad_spectra_ref_reason(sr) {
+                    return ListItemCheck::Unwritable(reason);
+                }
                 sr.reference
                     .as_ref()
                     .map_or(ListItemCheck::Clean, |t| ListItemCheck::Text(t.as_str()))

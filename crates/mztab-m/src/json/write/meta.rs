@@ -19,7 +19,7 @@ use crate::value::NULL;
 use crate::value::cell::Cell;
 use crate::value::text::{Raw, Text};
 use crate::write::error::WriteError;
-use crate::write::render::check_list_write;
+use crate::write::render::{bad_colunit_reason, bad_publication_reason, check_list_write};
 
 /// Padding beyond this many `null`s makes a model unwritable.
 const MAX_PADDING: u32 = 1024;
@@ -57,7 +57,10 @@ fn check_value_ref(line: u32, value: ValueRef<'_, '_>) -> Result<(), WriteError>
             check_list_cell(line, c, true, true, |_| ListItemCheck::Clean)
         }
         ValueRef::Publication(c) => check_list_cell(line, c, false, true, |p| {
-            ListItemCheck::Text(p.accession.as_str())
+            bad_publication_reason(p).map_or_else(
+                || ListItemCheck::Text(p.accession.as_str()),
+                ListItemCheck::Unwritable,
+            )
         }),
         ValueRef::MsRunRefs(c) => check_list_cell(line, c, false, true, |_| ListItemCheck::Clean),
         ValueRef::ProtocolRefs(c) => {
@@ -68,10 +71,8 @@ fn check_value_ref(line: u32, value: ValueRef<'_, '_>) -> Result<(), WriteError>
             check_list_cell(line, c, false, true, |_| ListItemCheck::Clean)
         }
         ValueRef::ColUnit(c) => {
-            if let Some(unit) = c.value()
-                && unit.column.as_str().contains('=')
-            {
-                return Err(unwritable(line, "a unit column name containing `=`"));
+            if let Some(reason) = c.value().and_then(bad_colunit_reason) {
+                return Err(unwritable(line, reason));
             }
             check_opt_invalid(line, c.invalid(), true)
         }
@@ -102,6 +103,9 @@ fn check_list_entries(
         match entry {
             ListEntry::Invalid(raw) => checker.step_invalid(raw, is_last)?,
             ListEntry::Value(ListItemCheck::Text(s)) => checker.step_str(s, is_last)?,
+            ListEntry::Value(ListItemCheck::Unwritable(reason)) => {
+                return Err(unwritable(line, reason));
+            }
             ListEntry::Null | ListEntry::Value(ListItemCheck::Clean) => {}
         }
     }

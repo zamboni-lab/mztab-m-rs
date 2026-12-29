@@ -45,6 +45,7 @@ pub(super) fn check_opt_invalid(
 pub(super) enum ListItemCheck<'a> {
     Clean,
     Text(&'a str),
+    Unwritable(&'static str),
 }
 
 /// Stateful TSV list-splitter validator mirroring `write/sink.rs::Out`.

@@ -1075,30 +1075,63 @@ fn json_single_item_lists_and_colunit_spectra() {
         );
     }
 
-    // colunit "null" column emits TextCell, trailing space emits CellWhitespace.
+    // colunit "null" column emits TextCell, leading space emits CellWhitespace,
+    // trailing space before `=` is preserved, and escaped Cow::Owned values follow the same rules.
     let colunit = json::parse(
         r#"{
   "metadata": {
     "colunit-small_molecule": [
       {"column_name": "null", "param": {"name": "u"}},
-      {"column_name": "mass ", "param": {"name": "u"}}
+      {"column_name": " mass", "param": {"name": "u"}},
+      {"column_name": "mass ", "param": {"name": "u"}},
+      {"column_name": " a\"b", "param": {"name": "u"}},
+      {"column_name": "a\rb", "param": {"name": "u"}}
     ]
   }
 }"#,
     );
-    assert!(
-        colunit.findings.iter().any(|f| {
-            f.code == Code::TextCell && f.location == pointer("/metadata/colunit-small_molecule/0")
-        }),
-        "colunit null column emits TextCell: {:?}",
-        colunit.findings
+    let cu = &colunit.mztab.metadata.colunit_small_molecule;
+    let cu_summary: Vec<_> = cu
+        .iter()
+        .map(|cell| {
+            (
+                cell.value().map(|u| u.column.as_str()),
+                cell.invalid().map(mztab_m::Raw::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cu_summary,
+        vec![
+            (None, Some("null=[, , u, ]")),
+            (Some("mass"), None),
+            (Some("mass "), None),
+            (Some("a\"b"), None),
+            (None, Some("a\rb=[, , u, ]")),
+        ]
     );
+    for (idx, code) in [
+        (0, Code::TextCell),
+        (1, Code::CellWhitespace),
+        (3, Code::CellWhitespace),
+        (4, Code::TextCell),
+    ] {
+        let ptr = format!("/metadata/colunit-small_molecule/{idx}");
+        assert!(
+            colunit
+                .findings
+                .iter()
+                .any(|f| f.code == code && f.location == pointer(&ptr)),
+            "expected {code:?} at {ptr}: {:?}",
+            colunit.findings
+        );
+    }
     assert!(
-        colunit.findings.iter().any(|f| {
-            f.code == Code::CellWhitespace
-                && f.location == pointer("/metadata/colunit-small_molecule/1")
+        !colunit.findings.iter().any(|f| {
+            f.location == pointer("/metadata/colunit-small_molecule/2")
+                && matches!(f.code, Code::CellWhitespace | Code::TextCell)
         }),
-        "colunit trailing space emits CellWhitespace: {:?}",
+        "colunit trailing space must not warn or fail: {:?}",
         colunit.findings
     );
 }

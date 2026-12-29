@@ -504,3 +504,51 @@ fn json_parse_borrows_unescaped_text_and_owns_escaped() {
         "parse_bytes should borrow valid UTF-8 input"
     );
 }
+
+#[test]
+fn colunit_trailing_space_and_padded_null_round_trip() {
+    let tsv = "MTD\tcolunit-small_molecule\tmass =[, , u, ]\n";
+    let mut from_tsv = parse(tsv).mztab;
+    from_tsv.layout = SourceLayout::default();
+    let written_json = json::to_string(&from_tsv).expect("writable JSON");
+    assert_eq!(
+        json::parse(&written_json).mztab,
+        from_tsv,
+        "TSV -> JSON -> model preserves trailing space before `=`"
+    );
+
+    let input = r#"{"metadata":{"colunit-small_molecule":[{"column_name":" null ","param":{"name":"u"}},{"column_name":"  null","param":{"name":"u"}},{"column_name":"   ","param":{"name":"u"}}]}}"#;
+    let parsed = json::parse(input);
+    let cu = &parsed.mztab.metadata.colunit_small_molecule;
+    let cu_summary: Vec<_> = cu
+        .iter()
+        .map(|cell| {
+            (
+                cell.value().map(|u| u.column.as_str()),
+                cell.invalid().map(mztab_m::Raw::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cu_summary,
+        vec![
+            (Some("null "), None),
+            (None, Some("  null=[, , u, ]")),
+            (None, Some("   =[, , u, ]")),
+        ]
+    );
+
+    let out_json = json::to_string(&parsed.mztab).expect("writable JSON");
+    assert_eq!(
+        json::parse(&out_json).mztab,
+        parsed.mztab,
+        "JSON -> JSON -> model preserves colunit values and invalids"
+    );
+    let out_tsv = mztab_m::to_string(&parsed.mztab).expect("writable TSV");
+    let mut back_tsv = parse(&out_tsv).mztab;
+    back_tsv.layout = SourceLayout::default();
+    assert_eq!(
+        back_tsv, parsed.mztab,
+        "JSON -> TSV -> model preserves colunit values and invalids"
+    );
+}

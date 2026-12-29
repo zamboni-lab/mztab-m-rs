@@ -1216,3 +1216,61 @@ fn write_joined_tsv_errors_and_wrong_table_special_columns() {
         );
     }
 }
+
+#[test]
+fn edge_whitespace_values_are_refused_in_json() {
+    use mztab_m::{
+        Cell, ColUnit, MsRunId, Param, PartText, PublicationId, PublicationItem, PublicationKind,
+        SpectraRef, Text,
+    };
+
+    let param = Param::parse("[UO, UO:0000010, second, ]").expect("valid param");
+    let mut cu = MzTab::default();
+    cu.metadata.colunit_small_molecule = vec![Cell::Value(ColUnit {
+        column: Text::new(" a").expect("text"),
+        param: param.clone(),
+    })];
+    assert_unwritable_eq(&cu, 1, "a unit column name starting with a space");
+    cu.metadata.colunit_small_molecule = vec![Cell::Value(ColUnit {
+        column: Text::new("a ").expect("text"),
+        param,
+    })];
+    let cu_json = json::to_string(&cu).expect("trailing space colunit writable");
+    assert_eq!(json::parse(&cu_json).mztab, cu);
+
+    let mut pub_doc = MzTab::default();
+    let pub_id = PublicationId::new(1).expect("nz");
+    pub_doc.metadata.publication.insert(
+        pub_id,
+        Cell::Value(vec![Cell::Value(PublicationItem {
+            kind: PublicationKind::Doi,
+            accession: PartText::new("10.1/x ").expect("part"),
+        })]),
+    );
+    assert_unwritable_eq(&pub_doc, 1, "a publication accession ending with a space");
+    pub_doc.metadata.publication.insert(
+        pub_id,
+        Cell::Value(vec![Cell::Value(PublicationItem {
+            kind: PublicationKind::Doi,
+            accession: PartText::new(" 10.1/x").expect("part"),
+        })]),
+    );
+    let pub_json = json::to_string(&pub_doc).expect("leading space publication writable");
+    assert_eq!(json::parse(&pub_json).mztab, pub_doc);
+
+    for bad_ref in [" scan=1", "scan=1 "] {
+        let mut sme_doc = parse("SEH\tSME_ID\tspectra_ref\nSME\t1\tms_run[1]\n").mztab;
+        sme_doc.layout = SourceLayout::default();
+        if let Some(row) = sme_doc.sme.as_mut().and_then(|t| t.rows.first_mut()) {
+            row.spectra_ref = Cell::Value(vec![Cell::Value(SpectraRef {
+                ms_run: MsRunId::new(1).expect("nz"),
+                reference: Some(PartText::new(bad_ref).expect("part")),
+            })]);
+        }
+        assert_unwritable_eq(
+            &sme_doc,
+            2,
+            "a spectrum reference with leading or trailing whitespace",
+        );
+    }
+}

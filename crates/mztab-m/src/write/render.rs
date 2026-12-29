@@ -75,8 +75,36 @@ impl Render for Text<'_> {
     }
 }
 
+pub(crate) fn bad_publication_reason(item: &PublicationItem<'_>) -> Option<&'static str> {
+    item.accession
+        .as_str()
+        .ends_with(' ')
+        .then_some("a publication accession ending with a space")
+}
+
+pub(crate) fn bad_spectra_ref_reason(sr: &SpectraRef<'_>) -> Option<&'static str> {
+    sr.reference
+        .as_ref()
+        .is_some_and(|r| crate::model::colunit::has_edge_whitespace(r.as_str()))
+        .then_some("a spectrum reference with leading or trailing whitespace")
+}
+
+pub(crate) fn bad_colunit_reason(unit: &ColUnit<'_>) -> Option<&'static str> {
+    let col = unit.column.as_str();
+    if col.contains('=') {
+        Some("a unit column name containing `=`")
+    } else if col.starts_with(' ') {
+        Some("a unit column name starting with a space")
+    } else {
+        None
+    }
+}
+
 impl Render for PublicationItem<'_> {
     fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+        if let Some(reason) = bad_publication_reason(self) {
+            return Err(out.fail(reason));
+        }
         out.str(self.kind.as_str())?;
         out.str(":")?;
         out.str(self.accession.as_str())
@@ -85,6 +113,9 @@ impl Render for PublicationItem<'_> {
 
 impl Render for SpectraRef<'_> {
     fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+        if let Some(reason) = bad_spectra_ref_reason(self) {
+            return Err(out.fail(reason));
+        }
         out.display(&self.ms_run)?;
         if let Some(reference) = &self.reference {
             out.str(":")?;
@@ -96,8 +127,8 @@ impl Render for SpectraRef<'_> {
 
 impl Render for ColUnit<'_> {
     fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
-        if self.column.as_str().contains('=') {
-            return Err(out.fail("a unit column name containing `=`"));
+        if let Some(reason) = bad_colunit_reason(self) {
+            return Err(out.fail(reason));
         }
         self.column.render(out)?;
         out.str("=")?;

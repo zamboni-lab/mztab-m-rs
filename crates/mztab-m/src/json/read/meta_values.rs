@@ -552,39 +552,20 @@ fn read_colunit_object<'a>(
         insert_mtd_string(key, &format!("{col_s}={param}"), at, meta, cx);
         return;
     }
-    let trimmed = col_s.trim_matches(' ');
-    if trimmed.len() == col_s.len()
-        && let Ok(column) = match col_cow {
-            Cow::Borrowed(s) => Text::new(s),
-            Cow::Owned(s) => Text::owned(s.clone()),
-        }
-    {
-        let unit_val = ColUnit { column, param };
-        insert_mtd(key, MtdValue::ColUnit(Cell::Value(unit_val)), at, meta, cx);
-        return;
+    let trimmed = col_s.trim_start_matches(' ');
+    if trimmed.len() != col_s.len() {
+        cx.report(Code::CellWhitespace, at, Detail::None);
     }
-    let col_cell = type_cow!(
-        col_cow,
-        LazyPath::Exact(at),
-        &mut cx.findings,
-        |tcx, raw| {
-            let cell = typing::typed(tcx, raw, typing::Spaces::Trim, Text::new, |t| {
-                (Code::TextCell, t.offset(), Detail::Text(t))
-            });
-            if matches!(cell, Cell::Null) {
-                tcx.report(
-                    Code::TextCell,
-                    raw.offset,
-                    raw.number,
-                    Detail::Text(crate::value::text::TextError::NullLiteral),
-                );
-            }
-            cell
+    let parsed_col = match col_cow {
+        Cow::Borrowed(s) => Text::new(s.trim_start_matches(' ')),
+        Cow::Owned(_) => Text::owned(trimmed.to_string()),
+    };
+    let cell = match parsed_col {
+        Ok(column) => Cell::Value(ColUnit { column, param }),
+        Err(err) => {
+            cx.report(Code::TextCell, at, Detail::Text(err));
+            Cell::Invalid(Raw::owned(format!("{col_s}={param}")))
         }
-    );
-    let cell = match col_cell {
-        Cell::Value(column) => Cell::Value(ColUnit { column, param }),
-        Cell::Null | Cell::Invalid(_) => Cell::Invalid(Raw::owned(format!("{col_s}={param}"))),
     };
     insert_mtd(key, MtdValue::ColUnit(cell), at, meta, cx);
 }
