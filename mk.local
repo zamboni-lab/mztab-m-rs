@@ -30,14 +30,13 @@ task_wasm() {
         die "wasm-bindgen-test-runner not found: run ./mk setup"
     [ "$locked" = "$runner" ] ||
         die "wasm-bindgen-test-runner $runner does not match wasm-bindgen $locked in Cargo.lock; bump LOCAL_CARGO_TOOLS"
-    rustup target add wasm32-unknown-unknown
-    local c
-    for c in "${WASM_CRATES[@]}"; do
-        cargo check -p "$c" --target wasm32-unknown-unknown --no-default-features --locked
-        cargo check -p "$c" --target wasm32-unknown-unknown --all-features --locked
-        CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-            cargo test -p "$c" --target wasm32-unknown-unknown --all-features --locked --lib --tests
-    done
+    if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+        rustup target add wasm32-unknown-unknown
+    fi
+    local -a pkg_args=("${WASM_CRATES[@]/#/--package=}")
+    cargo check "${pkg_args[@]}" --target wasm32-unknown-unknown --no-default-features --locked
+    CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+        cargo test "${pkg_args[@]}" --target wasm32-unknown-unknown --all-features --locked --lib --tests
 }
 
 # The browser demo (crates/mztab-m-wasm/www): builds the module and its
@@ -47,7 +46,9 @@ task_wasm() {
 LOCAL_CI_GATES=(demo fuzz)
 
 task_demo() {
-    rustup target add wasm32-unknown-unknown
+    if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+        rustup target add wasm32-unknown-unknown
+    fi
     cargo build -p mztab-m-wasm --target wasm32-unknown-unknown --profile wasm-release --locked
     wasm-bindgen --target web --no-typescript \
         --out-dir crates/mztab-m-wasm/www/pkg \
