@@ -194,7 +194,7 @@ fn cell_int_number<'a, T: FromStr + crate::owned::IntoOwned<Owned = T> + 'static
 ) -> Cell<'a, T> {
     let raw = if n == "-0" {
         Cow::Borrowed("0")
-    } else if n.contains(['.', 'e', 'E']) {
+    } else if n.bytes().any(|b| matches!(b, b'.' | b'e' | b'E')) {
         let expanded = plain(n);
         plain_int_of(&expanded).map_or(expanded, Cow::Owned)
     } else {

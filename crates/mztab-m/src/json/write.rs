@@ -23,6 +23,13 @@ use emit::JsonWriter;
 /// repeated columns, non-standard empty tables, row length mismatches, or
 /// abundance columns not matching metadata elements one to one.
 pub(super) fn write(mztab: &MzTab<'_>, out: &mut dyn fmt::Write) -> Result<(), WriteError> {
+    write_to(mztab, out)
+}
+
+pub(super) fn write_to<W: fmt::Write + ?Sized>(
+    mztab: &MzTab<'_>,
+    out: &mut W,
+) -> Result<(), WriteError> {
     let meta_lines = meta::validate_metadata(&mztab.metadata)?;
     let plans = table::plan_tables(mztab, meta_lines)?;
     validate_comments(mztab)?;
@@ -51,7 +58,11 @@ fn validate_comments(mztab: &MzTab<'_>) -> Result<(), WriteError> {
     Ok(())
 }
 
-fn stream_root(mztab: &MzTab<'_>, plans: &table::TablesPlan<'_>, w: &mut JsonWriter<'_>) {
+fn stream_root<W: fmt::Write + ?Sized>(
+    mztab: &MzTab<'_>,
+    plans: &table::TablesPlan<'_>,
+    w: &mut JsonWriter<'_, W>,
+) {
     w.raw("{\"metadata\":");
     meta::write_metadata(&mztab.metadata, w);
     write_table_field(w, SML_TABLE.json, plans.sml.as_ref());
@@ -62,8 +73,8 @@ fn stream_root(mztab: &MzTab<'_>, plans: &table::TablesPlan<'_>, w: &mut JsonWri
     w.char('}');
 }
 
-fn write_table_field<'a, R: table::JsonRow<'a>>(
-    w: &mut JsonWriter<'_>,
+fn write_table_field<'a, W: fmt::Write + ?Sized, R: table::JsonRow<'a>>(
+    w: &mut JsonWriter<'_, W>,
     key: &str,
     plan: Option<&table::TablePlan<'a, R>>,
 ) {
@@ -77,7 +88,7 @@ fn write_table_field<'a, R: table::JsonRow<'a>>(
 }
 
 /// The source's `COM` lines as `Comment` objects, with their line numbers (D-075).
-fn write_comments(mztab: &MzTab<'_>, w: &mut JsonWriter<'_>) {
+fn write_comments<W: fmt::Write + ?Sized>(mztab: &MzTab<'_>, w: &mut JsonWriter<'_, W>) {
     let mut any = false;
     for (n, line) in mztab.layout.lines.iter().enumerate() {
         let LineContent::Extra(ExtraLine::Comment(raw)) = &line.content else {

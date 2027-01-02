@@ -40,6 +40,41 @@ use core::fmt;
 use crate::model::document::MzTab;
 use error::WriteError;
 
+const fn estimate_tsv_bytes(mztab: &MzTab<'_>) -> usize {
+    let mut bytes = mztab.metadata.unknown.len().saturating_mul(48);
+    if let Some(t) = &mztab.sml {
+        let cols = t.header.columns.len();
+        bytes = bytes
+            .saturating_add(cols.saturating_mul(20))
+            .saturating_add(
+                t.rows
+                    .len()
+                    .saturating_mul(cols.saturating_mul(14).saturating_add(32)),
+            );
+    }
+    if let Some(t) = &mztab.smf {
+        let cols = t.header.columns.len();
+        bytes = bytes
+            .saturating_add(cols.saturating_mul(20))
+            .saturating_add(
+                t.rows
+                    .len()
+                    .saturating_mul(cols.saturating_mul(10).saturating_add(16)),
+            );
+    }
+    if let Some(t) = &mztab.sme {
+        let cols = t.header.columns.len();
+        bytes = bytes
+            .saturating_add(cols.saturating_mul(20))
+            .saturating_add(
+                t.rows
+                    .len()
+                    .saturating_mul(cols.saturating_mul(14).saturating_add(24)),
+            );
+    }
+    bytes
+}
+
 /// Writes `mztab` as mzTab-M TSV, preserving its [`SourceLayout`](crate::SourceLayout).
 ///
 /// # Errors
@@ -56,8 +91,8 @@ pub fn write(mztab: &MzTab<'_>, out: &mut dyn fmt::Write) -> Result<(), WriteErr
 ///
 /// As [`write()`], except that writing to a `String` cannot fail.
 pub fn to_string(mztab: &MzTab<'_>) -> Result<String, WriteError> {
-    let mut out = String::new();
-    write(mztab, &mut out)?;
+    let mut out = String::with_capacity(estimate_tsv_bytes(mztab));
+    layout::write_layout(mztab, &mut out)?;
     Ok(out)
 }
 
@@ -70,7 +105,25 @@ pub fn to_string(mztab: &MzTab<'_>) -> Result<String, WriteError> {
 /// [`WriteError::Unwritable`] if a value cannot be written so that it reads
 /// back the same.
 pub fn to_canonical_string(mztab: &MzTab<'_>, keep_comments: bool) -> Result<String, WriteError> {
-    let mut out = String::new();
+    let mut out = String::with_capacity(estimate_tsv_bytes(mztab));
     layout::write_canonical_opts(mztab, &mut out, keep_comments)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::estimate_tsv_bytes;
+    use crate::model::document::MzTab;
+
+    #[test]
+    fn tsv_capacity_estimator_matches_formula() {
+        assert_eq!(estimate_tsv_bytes(&MzTab::default()), 0);
+        let parsed = crate::parse(
+            "MTD\tunknown_k\tv\nSMH\tSML_ID\tchemical_name\nSML\t1\ta\nSFH\tSMF_ID\nSMF\t1\nSEH\tSME_ID\nSME\t1\n",
+        );
+        assert_eq!(
+            estimate_tsv_bytes(&parsed.mztab),
+            48 + (40 + 60) + (20 + 26) + (20 + 38)
+        );
+    }
 }

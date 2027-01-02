@@ -1,9 +1,8 @@
 //! Small molecule summary (`SML`) row validation.
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use super::row::{Positions, Rows, StableCols, duplicates, refs};
+use super::row::{Positions, Rows, SortedSet, StableCols, duplicates, refs};
 use crate::diag::code::Code;
 use crate::diag::finding::Detail;
 use crate::diag::severity::Severity;
@@ -27,7 +26,7 @@ const fn sml_col(c: SmlColumn) -> usize {
 struct SmlCtx {
     cols: SmlCols,
     positions: Positions,
-    smf_ids: BTreeSet<SmfId>,
+    smf_ids: SortedSet<SmfId>,
     check_dangling: bool,
     default_scheme: bool,
     profile: Result<Profile, ProhibitedProfile>,

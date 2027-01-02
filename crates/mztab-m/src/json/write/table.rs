@@ -1,6 +1,5 @@
 //! Pre-flight table validation and direct streaming JSON row serialization.
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -23,14 +22,14 @@ use crate::write::render::bad_spectra_ref_reason;
 
 /// A row that can validate and stream its typed cells directly to JSON.
 pub(super) trait JsonRow<'a> {
-    type Column: Copy + Ord + fmt::Display + 'static;
+    type Column: Copy + Ord + 'static;
     const SCHEMA: &'static TableSchema<Self::Column>;
 
     fn classify_special(col: &Column<'_, Self::Column>) -> Option<(usize, u32)>;
 
     fn check_stable(&self, col: Self::Column, line: u32, ends_line: bool)
     -> Result<(), WriteError>;
-    fn write_stable(&self, col: Self::Column, w: &mut JsonWriter<'_>);
+    fn write_stable<W: fmt::Write + ?Sized>(&self, col: Self::Column, w: &mut JsonWriter<'_, W>);
 
     fn numbers(&self) -> &[Cell<'a, Decimal<'a>>];
     fn opt(&self) -> &[Cell<'a, Text<'a>>];
@@ -78,12 +77,9 @@ impl<'a> JsonRow<'a> for SmlRow<'a> {
         }
     }
 
-    fn write_stable(&self, col: SmlColumn, w: &mut JsonWriter<'_>) {
+    fn write_stable<W: fmt::Write + ?Sized>(&self, col: SmlColumn, w: &mut JsonWriter<'_, W>) {
         match col {
-            SmlColumn::SmlId => w.cell_int(
-                self.sml_id.value().map(|v| v as &dyn fmt::Display),
-                self.sml_id.invalid(),
-            ),
+            SmlColumn::SmlId => w.cell_u32(self.sml_id.value().map(|v| v.0), self.sml_id.invalid()),
             SmlColumn::SmfIdRefs => w.cell_list_id_refs(&self.smf_id_refs, |id| id.0),
             SmlColumn::DatabaseIdentifier => w.cell_list_text(&self.database_identifier),
             SmlColumn::ChemicalFormula => w.cell_list_text(&self.chemical_formula),
@@ -152,26 +148,18 @@ impl<'a> JsonRow<'a> for SmfRow<'a> {
         }
     }
 
-    fn write_stable(&self, col: SmfColumn, w: &mut JsonWriter<'_>) {
+    fn write_stable<W: fmt::Write + ?Sized>(&self, col: SmfColumn, w: &mut JsonWriter<'_, W>) {
         match col {
-            SmfColumn::SmfId => w.cell_int(
-                self.smf_id.value().map(|v| v as &dyn fmt::Display),
-                self.smf_id.invalid(),
-            ),
+            SmfColumn::SmfId => w.cell_u32(self.smf_id.value().map(|v| v.0), self.smf_id.invalid()),
             SmfColumn::SmeIdRefs => w.cell_list_id_refs(&self.sme_id_refs, |id| id.0),
-            SmfColumn::SmeIdRefAmbiguityCode => w.cell_int(
-                self.sme_id_ref_ambiguity_code
-                    .value()
-                    .map(|v| v as &dyn fmt::Display),
+            SmfColumn::SmeIdRefAmbiguityCode => w.cell_ambiguity(
+                self.sme_id_ref_ambiguity_code.value().copied(),
                 self.sme_id_ref_ambiguity_code.invalid(),
             ),
             SmfColumn::AdductIon => w.cell_text(&self.adduct_ion),
             SmfColumn::Isotopomer => w.cell_param(&self.isotopomer),
             SmfColumn::ExpMassToCharge => w.cell_decimal(&self.exp_mass_to_charge),
-            SmfColumn::Charge => w.cell_int(
-                self.charge.value().map(|v| v as &dyn fmt::Display),
-                self.charge.invalid(),
-            ),
+            SmfColumn::Charge => w.cell_i32(self.charge.value().copied(), self.charge.invalid()),
             SmfColumn::RetentionTimeInSeconds => w.cell_decimal(&self.retention_time_in_seconds),
             SmfColumn::RetentionTimeInSecondsStart => {
                 w.cell_decimal(&self.retention_time_in_seconds_start);
@@ -249,12 +237,9 @@ impl<'a> JsonRow<'a> for SmeRow<'a> {
         }
     }
 
-    fn write_stable(&self, col: SmeColumn, w: &mut JsonWriter<'_>) {
+    fn write_stable<W: fmt::Write + ?Sized>(&self, col: SmeColumn, w: &mut JsonWriter<'_, W>) {
         match col {
-            SmeColumn::SmeId => w.cell_int(
-                self.sme_id.value().map(|v| v as &dyn fmt::Display),
-                self.sme_id.invalid(),
-            ),
+            SmeColumn::SmeId => w.cell_u32(self.sme_id.value().map(|v| v.0), self.sme_id.invalid()),
             SmeColumn::EvidenceInputId => w.cell_text(&self.evidence_input_id),
             SmeColumn::DatabaseIdentifier => w.cell_text(&self.database_identifier),
             SmeColumn::ChemicalFormula => w.cell_text(&self.chemical_formula),
@@ -265,18 +250,12 @@ impl<'a> JsonRow<'a> for SmeRow<'a> {
             SmeColumn::DerivatizedForm => w.cell_param(&self.derivatized_form),
             SmeColumn::AdductIon => w.cell_text(&self.adduct_ion),
             SmeColumn::ExpMassToCharge => w.cell_decimal(&self.exp_mass_to_charge),
-            SmeColumn::Charge => w.cell_int(
-                self.charge.value().map(|v| v as &dyn fmt::Display),
-                self.charge.invalid(),
-            ),
+            SmeColumn::Charge => w.cell_i32(self.charge.value().copied(), self.charge.invalid()),
             SmeColumn::TheoreticalMassToCharge => w.cell_decimal(&self.theoretical_mass_to_charge),
             SmeColumn::SpectraRef => w.cell_spectra_refs(&self.spectra_ref),
             SmeColumn::IdentificationMethod => w.cell_param(&self.identification_method),
             SmeColumn::MsLevel => w.cell_param(&self.ms_level),
-            SmeColumn::Rank => w.cell_int(
-                self.rank.value().map(|v| v as &dyn fmt::Display),
-                self.rank.invalid(),
-            ),
+            SmeColumn::Rank => w.cell_u32(self.rank.value().copied(), self.rank.invalid()),
         }
     }
 
@@ -396,14 +375,19 @@ fn check_header_columns<S: Copy + Ord>(
     cols: &[Column<'_, S>],
 ) -> Result<(), WriteError> {
     let last_col = cols.len().saturating_sub(1);
-    let mut seen = BTreeSet::new();
+    let mut keys = Vec::with_capacity(cols.len());
     for (i, col) in cols.iter().enumerate() {
         if let Column::Unknown(raw) = col {
             check_raw(header_line, raw.as_str(), i == last_col)?;
         }
-        if !seen.insert(col_dup_key(col)) {
-            return Err(unwritable(header_line, "header repeats a column"));
-        }
+        keys.push(col_dup_key(col));
+    }
+    keys.sort_unstable();
+    if keys
+        .windows(2)
+        .any(|pair| matches!(pair, [left, right] if left == right))
+    {
+        return Err(unwritable(header_line, "header repeats a column"));
     }
     Ok(())
 }
@@ -584,7 +568,10 @@ fn check_rows<'a, R: JsonRow<'a>>(
     Ok(())
 }
 
-pub(super) fn write_table<'a, R: JsonRow<'a>>(w: &mut JsonWriter<'_>, plan: &TablePlan<'a, R>) {
+pub(super) fn write_table<'a, W: fmt::Write + ?Sized, R: JsonRow<'a>>(
+    w: &mut JsonWriter<'_, W>,
+    plan: &TablePlan<'a, R>,
+) {
     w.char('[');
     for (i, row) in plan.rows.iter().enumerate() {
         if i > 0 {
@@ -595,11 +582,11 @@ pub(super) fn write_table<'a, R: JsonRow<'a>>(w: &mut JsonWriter<'_>, plan: &Tab
     w.char(']');
 }
 
-fn write_indexed_cell<'a, 'w, T>(
-    w: &mut JsonWriter<'w>,
+fn write_indexed_cell<'a, 'w, W: fmt::Write + ?Sized, T>(
+    w: &mut JsonWriter<'w, W>,
     cells: &[Cell<'a, T>],
     idx: usize,
-    write_cell: impl FnOnce(&mut JsonWriter<'w>, &Cell<'a, T>),
+    write_cell: impl FnOnce(&mut JsonWriter<'w, W>, &Cell<'a, T>),
 ) {
     match cells.get(idx) {
         Some(cell) => write_cell(w, cell),
@@ -607,8 +594,8 @@ fn write_indexed_cell<'a, 'w, T>(
     }
 }
 
-fn write_row<'a, R: JsonRow<'a>>(
-    w: &mut JsonWriter<'_>,
+fn write_row<'a, W: fmt::Write + ?Sized, R: JsonRow<'a>>(
+    w: &mut JsonWriter<'_, W>,
     members: &[RowMember<'a, R::Column>],
     row: &R,
 ) {

@@ -1,6 +1,7 @@
 //! Value and table-row rendering traits for TSV output.
 
 use alloc::vec::Vec;
+use core::fmt;
 
 use super::error::WriteError;
 use super::sink::Out;
@@ -9,8 +10,10 @@ use crate::model::colunit::{ColUnit, SpectraRef};
 use crate::model::meta_value::ValueRef;
 use crate::model::rows::{SmeRow, SmfRow, SmlRow};
 use crate::model::table::{SmeColumn, SmeId, SmfColumn, SmfId, SmlColumn, SmlId};
+use crate::param::text::ParamText;
 use crate::param::{ExtendedParam, Param};
 use crate::value::NULL;
+use crate::value::ascii::needs_param_quotes;
 use crate::value::cell::Cell;
 use crate::value::decimal::Decimal;
 use crate::value::text::{Raw, Text};
@@ -23,28 +26,117 @@ pub(super) trait Render {
     /// Whether a list of these splits like a parameter list.
     const BRACKETS: bool = false;
 
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError>;
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError>;
 }
 
-macro_rules! render_display {
+/// Writes an `element[n]` identifier directly without `core::fmt`.
+pub(super) fn render_element_id<W: fmt::Write + ?Sized>(
+    out: &mut Out<'_, W>,
+    element: &str,
+    id: u32,
+) -> Result<(), WriteError> {
+    out.str(element)?;
+    out.str("[")?;
+    out.u32(id)?;
+    out.str("]")
+}
+
+fn render_param_str<W: fmt::Write + ?Sized>(
+    text: &str,
+    out: &mut Out<'_, W>,
+) -> Result<(), WriteError> {
+    if needs_param_quotes(text) {
+        out.str("\"")?;
+        out.str(text)?;
+        out.str("\"")
+    } else {
+        out.str(text)
+    }
+}
+
+fn render_param_head<W: fmt::Write + ?Sized>(
+    param: &Param<'_>,
+    out: &mut Out<'_, W>,
+) -> Result<(), WriteError> {
+    match param {
+        Param::Cv {
+            label,
+            accession,
+            name,
+            ..
+        } => {
+            out.str("[")?;
+            label.render(out)?;
+            out.str(", ")?;
+            render_param_str(accession.as_str(), out)?;
+            out.str(", ")?;
+            name.render(out)?;
+        }
+        Param::User { name, .. } => {
+            out.str("[, , ")?;
+            name.render(out)?;
+        }
+    }
+    out.str(", ")
+}
+
+impl Render for Version {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        out.u32(u32::from(self.major))?;
+        out.str(".")?;
+        out.u32(u32::from(self.minor))?;
+        out.str(".")?;
+        out.u32(u32::from(self.patch))?;
+        out.str("-M")
+    }
+}
+
+impl Render for AmbiguityCode {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        out.str(self.as_str())
+    }
+}
+
+impl Render for u32 {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        out.u32(*self)
+    }
+}
+
+impl Render for i32 {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        out.i32(*self)
+    }
+}
+
+macro_rules! render_row_id {
     ($($ty:ty),+ $(,)?) => {$(
         impl Render for $ty {
-            fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
-                out.display(self)
+            fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+                out.u32(self.0)
             }
         }
     )+};
 }
 
-render_display! {
-    Version, AmbiguityCode, u32, i32,
-    SmlId, SmfId, SmeId, AssayId, InstrumentId, MsRunId, ProtocolId, SampleId, StudyVariableId,
+render_row_id! { SmlId, SmfId, SmeId }
+
+macro_rules! render_element_ids {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl Render for $ty {
+            fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+                render_element_id(out, Self::ELEMENT, self.get())
+            }
+        }
+    )+};
 }
+
+render_element_ids! { AssayId, InstrumentId, MsRunId, ProtocolId, SampleId, StudyVariableId }
 
 macro_rules! render_as_str {
     ($($ty:ty),+ $(,)?) => {$(
         impl Render for $ty {
-            fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+            fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
                 out.str(self.as_str())
             }
         }
@@ -53,24 +145,41 @@ macro_rules! render_as_str {
 
 render_as_str! { Decimal<'_>, Profile, Datatype }
 
+impl Render for ParamText<'_> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        render_param_str(self.as_str(), out)
+    }
+}
+
 impl Render for Param<'_> {
     const BRACKETS: bool = true;
 
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
-        out.display(self)
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        render_param_head(self, out)?;
+        if let Some(value) = self.value() {
+            value.render(out)?;
+        }
+        out.str("]")
     }
 }
 
 impl Render for ExtendedParam<'_> {
     const BRACKETS: bool = true;
 
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
-        out.display(self)
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
+        match self.nested() {
+            None => self.param().render(out),
+            Some(nested) => {
+                render_param_head(self.param(), out)?;
+                nested.render(out)?;
+                out.str("]")
+            }
+        }
     }
 }
 
 impl Render for Text<'_> {
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         out.str(self.as_str())
     }
 }
@@ -101,7 +210,7 @@ pub(crate) fn bad_colunit_reason(unit: &ColUnit<'_>) -> Option<&'static str> {
 }
 
 impl Render for PublicationItem<'_> {
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         if let Some(reason) = bad_publication_reason(self) {
             return Err(out.fail(reason));
         }
@@ -112,11 +221,11 @@ impl Render for PublicationItem<'_> {
 }
 
 impl Render for SpectraRef<'_> {
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         if let Some(reason) = bad_spectra_ref_reason(self) {
             return Err(out.fail(reason));
         }
-        out.display(&self.ms_run)?;
+        self.ms_run.render(out)?;
         if let Some(reference) = &self.reference {
             out.str(":")?;
             out.str(reference.as_str())?;
@@ -126,20 +235,20 @@ impl Render for SpectraRef<'_> {
 }
 
 impl Render for ColUnit<'_> {
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         if let Some(reason) = bad_colunit_reason(self) {
             return Err(out.fail(reason));
         }
         self.column.render(out)?;
         out.str("=")?;
-        out.display(&self.param)
+        self.param.render(out)
     }
 }
 
 impl<T: Render> Render for Cell<'_, T> {
     const BRACKETS: bool = T::BRACKETS;
 
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         match self {
             Self::Value(value) => value.render(out),
             Self::Null => out.str(NULL),
@@ -152,7 +261,7 @@ impl<T: Render> Render for Cell<'_, T> {
 }
 
 impl Render for Raw<'_> {
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         out.checked(self.as_str())
     }
 }
@@ -207,7 +316,7 @@ pub(crate) fn check_list_write(
 }
 
 impl<T: Render> Render for Vec<Cell<'_, T>> {
-    fn render(&self, out: &mut Out<'_>) -> Result<(), WriteError> {
+    fn render<W: fmt::Write + ?Sized>(&self, out: &mut Out<'_, W>) -> Result<(), WriteError> {
         check_list_write(
             self.len(),
             self.first().is_some_and(Cell::is_null),
@@ -226,7 +335,10 @@ impl<T: Render> Render for Vec<Cell<'_, T>> {
 }
 
 /// Writes a metadata value.
-pub(super) fn render_value(value: ValueRef<'_, '_>, out: &mut Out<'_>) -> Result<(), WriteError> {
+pub(super) fn render_value<W: fmt::Write + ?Sized>(
+    value: ValueRef<'_, '_>,
+    out: &mut Out<'_, W>,
+) -> Result<(), WriteError> {
     match value {
         ValueRef::Version(c) => c.render(out),
         ValueRef::Profile(c) => c.render(out),
@@ -250,7 +362,11 @@ pub(super) fn render_value(value: ValueRef<'_, '_>, out: &mut Out<'_>) -> Result
 pub(crate) trait RenderRow<'a> {
     type Column: Copy;
 
-    fn render_stable(&self, column: Self::Column, out: &mut Out<'_>) -> Result<(), WriteError>;
+    fn render_stable<W: fmt::Write + ?Sized>(
+        &self,
+        column: Self::Column,
+        out: &mut Out<'_, W>,
+    ) -> Result<(), WriteError>;
     fn numbers_ref(&self) -> &[Cell<'a, Decimal<'a>>];
     fn opt_ref(&self) -> &[Cell<'a, Text<'a>>];
     fn unknown_ref(&self) -> &[Raw<'a>];
@@ -262,7 +378,11 @@ macro_rules! render_row {
         impl<'a> RenderRow<'a> for $row<'a> {
             type Column = $col;
 
-            fn render_stable(&self, column: $col, out: &mut Out<'_>) -> Result<(), WriteError> {
+            fn render_stable<W: fmt::Write + ?Sized>(
+                &self,
+                column: $col,
+                out: &mut Out<'_, W>,
+            ) -> Result<(), WriteError> {
                 match column {
                     $($col::$variant => self.$field.render(out),)+
                 }

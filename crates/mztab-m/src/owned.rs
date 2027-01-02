@@ -1,6 +1,5 @@
 //! [`IntoOwned`]: detaching a borrowed model or event from its input.
 
-use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 use crate::id::IndexMap;
@@ -73,10 +72,6 @@ owned_static! {
     crate::model::layout::LineEnding, u64,
 }
 
-fn cow(text: Cow<'_, str>) -> Cow<'static, str> {
-    Cow::Owned(text.into_owned())
-}
-
 impl IntoOwned for Raw<'_> {
     type Owned = Raw<'static>;
 
@@ -89,7 +84,7 @@ impl IntoOwned for Text<'_> {
     type Owned = Text<'static>;
 
     fn into_owned(self) -> Text<'static> {
-        Text::from_cow_unchecked(cow(self.into_cow()))
+        self.into_static()
     }
 }
 
@@ -97,7 +92,7 @@ impl IntoOwned for PartText<'_> {
     type Owned = PartText<'static>;
 
     fn into_owned(self) -> PartText<'static> {
-        PartText::from_cow_unchecked(cow(self.into_cow()))
+        self.into_static()
     }
 }
 
@@ -105,7 +100,7 @@ impl IntoOwned for OptName<'_> {
     type Owned = OptName<'static>;
 
     fn into_owned(self) -> OptName<'static> {
-        OptName::from_cow_unchecked(cow(self.into_cow()))
+        self.into_static()
     }
 }
 
@@ -113,7 +108,7 @@ impl IntoOwned for ParamText<'_> {
     type Owned = ParamText<'static>;
 
     fn into_owned(self) -> ParamText<'static> {
-        ParamText::from_cow_unchecked(cow(self.into_cow()))
+        self.into_static()
     }
 }
 

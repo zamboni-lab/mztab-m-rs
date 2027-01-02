@@ -1,8 +1,9 @@
 //! Table header shape checks: emptiness, mandatory columns, canonical order,
 //! `opt_` placement, and metadata cross-references.
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
+
+use super::row::SortedSet;
 
 use crate::diag::code::Code;
 use crate::diag::finding::Detail;
@@ -122,7 +123,7 @@ fn check_shape(ctx: &ShapeCtx<'_, '_>, header_kinds: &[Kind], report: &mut Repor
             Detail::None,
         );
     }
-    let present: BTreeSet<ExpectedKind> = header_kinds
+    let present: SortedSet<ExpectedKind> = header_kinds
         .iter()
         .filter_map(|k| match *k {
             Kind::Abundance(a) => Some(ExpectedKind::Abundance(a)),
@@ -137,7 +138,7 @@ fn check_shape(ctx: &ShapeCtx<'_, '_>, header_kinds: &[Kind], report: &mut Repor
 fn report_missing_expected(
     mztab: &MzTab<'_>,
     section: TableSection,
-    present: &BTreeSet<ExpectedKind>,
+    present: &SortedSet<ExpectedKind>,
     report: &mut Report<'_, '_>,
 ) {
     let m = &mztab.metadata;

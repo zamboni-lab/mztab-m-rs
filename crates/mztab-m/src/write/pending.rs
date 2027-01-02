@@ -1,12 +1,11 @@
 //! Model item resolution, precomputed header slots, and single-line text formatting.
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
 use super::error::WriteError;
-use super::line::{extra_line, header_line, metadata_line, row_line, unknown_line};
+use super::line::{StableLabel, extra_line, header_line, metadata_line, row_line, unknown_line};
 use super::render::RenderRow;
 use super::sink::Out;
 use crate::meta::key::MtdKey;
@@ -48,7 +47,8 @@ pub(super) enum Item<'r, 'a> {
 pub(super) struct Pending<'r, 'a> {
     mztab: &'r MzTab<'a>,
     pub(super) entries: Vec<(MtdKey, ValueRef<'r, 'a>)>,
-    by_key: BTreeMap<MtdKey, Range<usize>>,
+    /// Strictly sorted `(key, index range)` runs coalesced from `entries`.
+    by_key: Vec<(MtdKey, Range<usize>)>,
     pub(super) used: Vec<bool>,
     pub(super) unknown: usize,
     pub(super) headers: [bool; 3],
@@ -58,13 +58,14 @@ pub(super) struct Pending<'r, 'a> {
 impl<'r, 'a> Pending<'r, 'a> {
     pub(super) fn new(mztab: &'r MzTab<'a>) -> Self {
         let entries = mztab.metadata.entries();
-        let mut by_key = BTreeMap::<MtdKey, Range<usize>>::new();
+        let mut by_key = Vec::<(MtdKey, Range<usize>)>::with_capacity(entries.len());
         for (i, (key, _)) in entries.iter().enumerate() {
-            match by_key.get_mut(key) {
-                Some(range) => range.end = i + 1,
-                None => {
-                    by_key.insert(*key, i..(i + 1));
-                }
+            if let Some((last_key, range)) = by_key.last_mut()
+                && last_key == key
+            {
+                range.end = i + 1;
+            } else {
+                by_key.push((*key, i..(i + 1)));
             }
         }
         let used = alloc::vec![false; entries.len()];
@@ -87,7 +88,9 @@ impl<'r, 'a> Pending<'r, 'a> {
     pub(super) fn take(&mut self, content: &'r LineContent<'a>) -> Option<Item<'r, 'a>> {
         match content {
             LineContent::Metadata(key) => {
-                let at = self.by_key.get_mut(key)?.next()?;
+                let idx = self.by_key.binary_search_by_key(key, |(k, _)| *k).ok()?;
+                let (_, range) = self.by_key.get_mut(idx)?;
+                let at = range.next()?;
                 *self.used.get_mut(at)? = true;
                 let (key, value) = *self.entries.get(at)?;
                 Some(Item::Metadata(key, value))
@@ -145,8 +148,8 @@ pub(super) const fn has_table(mztab: &MzTab<'_>, section: TableSection) -> bool 
 }
 
 /// Writes one item's line (no line ending).
-pub(super) fn item_line(
-    out: &mut Out<'_>,
+pub(super) fn item_line<W: fmt::Write + ?Sized>(
+    out: &mut Out<'_, W>,
     mztab: &MzTab<'_>,
     table_slots: &TableSlots,
     item: &Item<'_, '_>,
@@ -186,16 +189,16 @@ pub(super) fn item_line(
     }
 }
 
-fn table_header<S: fmt::Display, R>(
-    out: &mut Out<'_>,
+fn table_header<W: fmt::Write + ?Sized, S: StableLabel, R>(
+    out: &mut Out<'_, W>,
     section: TableSection,
     table: Option<&Table<'_, S, R>>,
 ) -> Result<(), WriteError> {
     table.map_or(Ok(()), |t| header_line(out, section, &t.header))
 }
 
-fn table_row<'a, R: RenderRow<'a>>(
-    out: &mut Out<'_>,
+fn table_row<'a, W: fmt::Write + ?Sized, R: RenderRow<'a>>(
+    out: &mut Out<'_, W>,
     section: TableSection,
     table: Option<&Table<'a, R::Column, R>>,
     row_slots: &[Slot<R::Column>],
@@ -211,10 +214,10 @@ where
 
 /// Streams a table's canonical header line into `out`, returning `false` if
 /// the table is absent or formatting fails.
-pub(crate) fn write_header_to(
+pub(crate) fn write_header_to<W: fmt::Write + ?Sized>(
     mztab: &MzTab<'_>,
     section: TableSection,
-    out: &mut dyn fmt::Write,
+    out: &mut W,
 ) -> bool {
     let mut writer = Out::new(out);
     let res = match section {
@@ -236,12 +239,12 @@ pub(crate) fn write_header_to(
 
 /// Streams a row's canonical TSV line into `out` using precomputed `slots`,
 /// returning `false` if the table or row is absent or formatting fails.
-pub(crate) fn write_row_to(
+pub(crate) fn write_row_to<W: fmt::Write + ?Sized>(
     mztab: &MzTab<'_>,
     table_slots: &TableSlots,
     section: TableSection,
     row: usize,
-    out: &mut dyn fmt::Write,
+    out: &mut W,
 ) -> bool {
     let mut writer = Out::new(out);
     let res = match section {
@@ -322,5 +325,248 @@ mod tests {
                 "row written for {section:?}"
             );
         }
+    }
+
+    struct MetaFixture {
+        txt: crate::value::cell::Cell<'static, crate::value::text::Text<'static>>,
+        prm: crate::value::cell::Cell<'static, crate::param::Param<'static>>,
+        pl: crate::value::cell::Cell<
+            'static,
+            crate::model::List<'static, crate::param::Param<'static>>,
+        >,
+        epl: crate::value::cell::Cell<
+            'static,
+            crate::model::List<'static, crate::param::ExtendedParam<'static>>,
+        >,
+        ix: crate::id::Ix,
+    }
+
+    impl MetaFixture {
+        fn new() -> Self {
+            use crate::param::Param;
+            use crate::value::cell::Cell;
+            use crate::value::text::Text;
+            use alloc::vec;
+            let prm = Cell::Value(Param::user("p", None).expect("param"));
+            Self {
+                txt: Cell::Value(Text::new("x").expect("text")),
+                pl: Cell::Value(vec![prm.clone()]),
+                epl: Cell::Value(vec![Cell::Value(Param::user("p", None).expect("p").into())]),
+                prm,
+                ix: crate::id::Ix::new(1).expect("ix"),
+            }
+        }
+
+        fn one<T: Clone>(&self, val: &T) -> crate::id::IndexMap<crate::id::Ix, T> {
+            core::iter::once((self.ix, val.clone())).collect()
+        }
+
+        fn populate_head(&self, meta: &mut crate::model::metadata::Metadata<'static>) {
+            use crate::id::{ContactId, InstrumentId, PublicationId, SoftwareId};
+            use crate::model::metadata::{Contact, Instrument, Software};
+            use crate::value::cell::Cell;
+            use crate::value::text::PartText;
+            use crate::vocab::field::{PublicationItem, PublicationKind};
+            use crate::vocab::profile::Profile;
+            use crate::vocab::version::Version;
+            use alloc::vec;
+
+            meta.version = Some(Cell::Value(Version::V2_1_0));
+            meta.id = Some(self.txt.clone());
+            meta.profile = Some(Cell::Value(Profile::MSFE));
+            meta.title = Some(self.txt.clone());
+            meta.description = Some(self.txt.clone());
+            meta.sample_processing.insert(self.ix, self.pl.clone());
+            meta.instrument.insert(
+                InstrumentId::new(1).expect("i"),
+                Instrument {
+                    name: Some(self.prm.clone()),
+                    source: Some(self.prm.clone()),
+                    analyzer: self.one(&self.pl),
+                    detector: Some(self.prm.clone()),
+                },
+            );
+            meta.software.insert(
+                SoftwareId::new(1).expect("sw"),
+                Software {
+                    param: Some(self.prm.clone()),
+                    setting: self.one(&self.txt),
+                },
+            );
+            meta.publication.insert(
+                PublicationId::new(1).expect("pub"),
+                Cell::Value(vec![Cell::Value(PublicationItem {
+                    kind: PublicationKind::Pubmed,
+                    accession: PartText::new("1").expect("acc"),
+                })]),
+            );
+            meta.contact.insert(
+                ContactId::new(1).expect("c"),
+                Contact {
+                    name: Some(self.txt.clone()),
+                    affiliation: Some(self.txt.clone()),
+                    email: Some(self.txt.clone()),
+                    orcid: Some(self.txt.clone()),
+                },
+            );
+            meta.uri.insert(self.ix, self.txt.clone());
+            meta.external_study_uri.insert(self.ix, self.txt.clone());
+            meta.quantification_method = Some(self.prm.clone());
+        }
+
+        fn populate_study(&self, meta: &mut crate::model::metadata::Metadata<'static>) {
+            use crate::id::{
+                AssayId, InstrumentId, MsRunId, ProtocolId, SampleId, StudyVariableGroupId,
+                StudyVariableId,
+            };
+            use crate::model::metadata::{Assay, MsRun, Sample, StudyVariable, StudyVariableGroup};
+            use crate::value::cell::Cell;
+            use crate::vocab::field::Datatype;
+            use alloc::vec;
+
+            let a1 = AssayId::new(1).expect("a");
+            let r1 = MsRunId::new(1).expect("r");
+            let s1 = SampleId::new(1).expect("s");
+            let sv1 = StudyVariableId::new(1).expect("sv");
+            meta.sample.insert(
+                s1,
+                Sample {
+                    name: Some(self.txt.clone()),
+                    species: self.one(&self.pl),
+                    tissue: self.one(&self.pl),
+                    cell_type: self.one(&self.pl),
+                    disease: self.one(&self.pl),
+                    description: Some(self.txt.clone()),
+                    custom: self.one(&self.pl),
+                },
+            );
+            meta.ms_run.insert(
+                r1,
+                MsRun {
+                    location: Some(self.txt.clone()),
+                    instrument_ref: Some(Cell::Value(InstrumentId::new(1).expect("i"))),
+                    format: Some(self.prm.clone()),
+                    id_format: Some(self.prm.clone()),
+                    fragmentation_method: self.one(&self.pl),
+                    scan_polarity: self.one(&self.pl),
+                    hash: Some(self.txt.clone()),
+                    hash_method: Some(self.prm.clone()),
+                    parameters: Some(self.epl.clone()),
+                    usi_identifier: Some(self.txt.clone()),
+                },
+            );
+            meta.assay.insert(
+                a1,
+                Assay {
+                    name: Some(self.txt.clone()),
+                    custom: self.one(&self.pl),
+                    external_uri: Some(self.txt.clone()),
+                    sample_ref: Some(Cell::Value(s1)),
+                    ms_run_ref: Some(Cell::Value(vec![Cell::Value(r1)])),
+                    protocol_refs: Some(Cell::Value(vec![Cell::Value(
+                        ProtocolId::new(1).expect("pr"),
+                    )])),
+                    parameters: Some(self.epl.clone()),
+                },
+            );
+            meta.study_variable.insert(
+                sv1,
+                StudyVariable {
+                    name: Some(self.txt.clone()),
+                    assay_refs: Some(Cell::Value(vec![Cell::Value(a1)])),
+                    ms_run_refs: Some(Cell::Value(vec![Cell::Value(r1)])),
+                    description: Some(self.txt.clone()),
+                    average_function: Some(self.prm.clone()),
+                    variation_function: Some(self.prm.clone()),
+                    factors: Some(self.pl.clone()),
+                },
+            );
+            meta.study_variable_group.insert(
+                StudyVariableGroupId::new(1).expect("svg"),
+                StudyVariableGroup {
+                    param: Some(self.prm.clone()),
+                    description: Some(self.txt.clone()),
+                    type_: Some(self.prm.clone()),
+                    datatype: Some(Cell::Value(Datatype::Decimal)),
+                    unit: Some(self.prm.clone()),
+                    study_variable_refs: Some(Cell::Value(vec![Cell::Value(sv1)])),
+                },
+            );
+        }
+
+        fn populate_tail(&self, meta: &mut crate::model::metadata::Metadata<'static>) {
+            use crate::id::{CvId, DatabaseId, IdConfidenceMeasureId, ProtocolId};
+            use crate::model::colunit::ColUnit;
+            use crate::model::metadata::{Cv, Database, Protocol};
+            use crate::param::Param;
+            use crate::value::cell::Cell;
+            use crate::value::text::Text;
+            use alloc::vec;
+
+            let cu = || {
+                Cell::Value(ColUnit {
+                    column: Text::new("c").expect("col"),
+                    param: Param::user("u", None).expect("unit"),
+                })
+            };
+            meta.protocol.insert(
+                ProtocolId::new(1).expect("pr"),
+                Protocol {
+                    name: Some(self.txt.clone()),
+                    type_: Some(self.prm.clone()),
+                    description: Some(self.txt.clone()),
+                    parameters: Some(self.epl.clone()),
+                },
+            );
+            meta.custom.insert(self.ix, self.pl.clone());
+            meta.cv.insert(
+                CvId::new(1).expect("cv"),
+                Cv {
+                    label: Some(self.txt.clone()),
+                    full_name: Some(self.txt.clone()),
+                    version: Some(self.txt.clone()),
+                    uri: Some(self.txt.clone()),
+                },
+            );
+            meta.database.insert(
+                DatabaseId::new(1).expect("db"),
+                Database {
+                    param: Some(self.prm.clone()),
+                    prefix: Some(self.txt.clone()),
+                    version: Some(self.txt.clone()),
+                    uri: Some(self.txt.clone()),
+                },
+            );
+            meta.derivatization_agent.insert(self.ix, self.pl.clone());
+            meta.small_molecule_quantification_unit = Some(self.prm.clone());
+            meta.small_molecule_feature_quantification_unit = Some(self.prm.clone());
+            meta.small_molecule_identification_reliability = Some(self.prm.clone());
+            meta.id_confidence_measure
+                .insert(IdConfidenceMeasureId::new(1).expect("icm"), self.pl.clone());
+            meta.colunit_small_molecule = vec![cu(), cu()];
+            meta.colunit_small_molecule_feature = vec![cu(), cu()];
+            meta.colunit_small_molecule_evidence = vec![cu(), cu()];
+        }
+    }
+
+    #[test]
+    fn pending_by_key_is_strictly_sorted_across_all_metadata_keys() {
+        use super::Pending;
+
+        let fixture = MetaFixture::new();
+        let mut mztab = MzTab::default();
+        fixture.populate_head(&mut mztab.metadata);
+        fixture.populate_study(&mut mztab.metadata);
+        fixture.populate_tail(&mut mztab.metadata);
+
+        let pending = Pending::new(&mztab);
+        assert!(
+            pending
+                .by_key
+                .windows(2)
+                .all(|pair| matches!(pair, [(left, _), (right, _)] if left < right)),
+            "Pending::by_key must be strictly sorted"
+        );
+        assert_eq!(pending.by_key.len() + 3, pending.entries.len());
     }
 }

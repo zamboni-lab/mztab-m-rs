@@ -5,6 +5,7 @@ use core::fmt;
 use super::error::WriteError;
 use crate::model::layout::LineEnding;
 use crate::tsv::splitter::Splitter;
+use crate::value::ascii::{fmt_i32, fmt_u32};
 
 /// FNV-1a over everything written: the fingerprint of a line's canonical
 /// form, recorded by the reader and checked by the writer.
@@ -97,25 +98,22 @@ impl fmt::Write for Compare<'_> {
 
 /// The output, with the line being written (for error locations) and,
 /// inside a list, the reader's list splitter.
-pub(crate) struct Out<'o> {
-    sink: &'o mut dyn fmt::Write,
+pub(crate) struct Out<'o, W: fmt::Write + ?Sized> {
+    sink: &'o mut W,
     line: u32,
     /// Whether the text written on this line so far ends with `\r`.
     after_cr: bool,
     /// Inside a list: how the reader will split what is written.
     list: Option<Splitter>,
-    /// An error raised while formatting through `fmt::Write`.
-    failed: Option<WriteError>,
 }
 
-impl<'o> Out<'o> {
-    pub(crate) fn new(out: &'o mut dyn fmt::Write) -> Self {
+impl<'o, W: fmt::Write + ?Sized> Out<'o, W> {
+    pub(crate) const fn new(out: &'o mut W) -> Self {
         Self {
             sink: out,
             line: 1,
             after_cr: false,
             list: None,
-            failed: None,
         }
     }
 
@@ -133,12 +131,18 @@ impl<'o> Out<'o> {
         Ok(self.sink.write_str(text)?)
     }
 
-    /// Writes a value's `Display` form, through [`Out::str`].
-    pub(super) fn display(&mut self, value: &dyn fmt::Display) -> Result<(), WriteError> {
-        if fmt::write(self, format_args!("{value}")).is_ok() {
-            return Ok(());
-        }
-        Err(self.failed.take().unwrap_or(WriteError::Fmt))
+    /// Writes an unsigned decimal integer directly, skipping `Splitter` because
+    /// ASCII digits never change quote, bracket, or delimiter state.
+    pub(super) fn u32(&mut self, value: u32) -> Result<(), WriteError> {
+        self.after_cr = false;
+        Ok(self.sink.write_str(fmt_u32(value).as_str())?)
+    }
+
+    /// Writes a signed decimal integer directly, skipping `Splitter` because
+    /// ASCII digits and `'-'` never change quote, bracket, or delimiter state.
+    pub(super) fn i32(&mut self, value: i32) -> Result<(), WriteError> {
+        self.after_cr = false;
+        Ok(self.sink.write_str(fmt_i32(value).as_str())?)
     }
 
     /// Writes the `|` between two list items.
@@ -190,14 +194,5 @@ impl<'o> Out<'o> {
         let res = write(self);
         self.list = outer;
         res
-    }
-}
-
-impl fmt::Write for Out<'_> {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.str(s).map_err(|error| {
-            self.failed = Some(error);
-            fmt::Error
-        })
     }
 }

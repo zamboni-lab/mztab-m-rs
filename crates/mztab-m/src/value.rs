@@ -18,8 +18,10 @@
 //! assert_eq!(broken.invalid().map(|raw| raw.as_str()), Some("1,5"));
 //! ```
 
+pub(crate) mod ascii;
 pub(crate) mod cell;
 pub(crate) mod decimal;
+pub(crate) mod flex;
 pub(crate) mod text;
 
 /// The literal that encodes a missing value in a table cell (SPEC §5.7).

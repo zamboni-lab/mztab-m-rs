@@ -1,6 +1,5 @@
 //! Validation finding collection and lazy source-location resolution.
 
-use alloc::collections::BTreeMap;
 use alloc::string::ToString as _;
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
@@ -54,12 +53,26 @@ pub(in crate::validate) struct Report<'m, 'a> {
 /// Source line numbers (1-based) of the model's items.
 #[derive(Default)]
 struct Lines {
-    unique_keys: BTreeMap<MtdKey, u32>,
+    unique_keys: Vec<(MtdKey, u32)>,
     colunits: [Vec<u32>; 3],
-    elements: BTreeMap<(&'static str, u32), u32>,
+    elements: Vec<((&'static str, u32), u32)>,
     headers: [Option<u32>; 3],
     rows: [Vec<u32>; 3],
     first: Option<u32>,
+}
+
+/// Sorts stably so entries inserted in ascending line order retain their
+/// first occurrence after deduplication.
+fn compact_first<K: Ord>(entries: &mut Vec<(K, u32)>) {
+    entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+    entries.dedup_by(|(later, _), (kept, _)| later == kept);
+}
+
+fn lookup_line<K: Ord>(entries: &[(K, u32)], key: &K) -> Option<u32> {
+    let idx = entries
+        .binary_search_by(|(candidate, _)| candidate.cmp(key))
+        .ok()?;
+    entries.get(idx).map(|&(_, line)| line)
 }
 
 const fn colunit_slot(key: MtdKey) -> Option<TableSection> {
@@ -73,7 +86,7 @@ const fn colunit_slot(key: MtdKey) -> Option<TableSection> {
 
 fn key_line(lines: &Lines, key: MtdKey) -> Option<u32> {
     colunit_slot(key).map_or_else(
-        || lines.unique_keys.get(&key).copied(),
+        || lookup_line(&lines.unique_keys, &key),
         |ts| ts.pick(&lines.colunits).first().copied(),
     )
 }
@@ -201,10 +214,10 @@ impl<'m, 'a> Report<'m, 'a> {
                         if let Some(ts) = colunit_slot(*key) {
                             ts.pick_mut(&mut lines.colunits).push(number);
                         } else {
-                            lines.unique_keys.entry(*key).or_insert(number);
+                            lines.unique_keys.push((*key, number));
                         }
                         if let Some(element) = key.element() {
-                            lines.elements.entry(element).or_insert(number);
+                            lines.elements.push((element, number));
                         }
                         lines.first.get_or_insert(number);
                     }
@@ -224,6 +237,8 @@ impl<'m, 'a> Report<'m, 'a> {
                     LineContent::Extra(_) => {}
                 }
             }
+            compact_first(&mut lines.unique_keys);
+            compact_first(&mut lines.elements);
             lines
         })
     }
@@ -273,12 +288,9 @@ impl<'m, 'a> Report<'m, 'a> {
                     .and_then(|ts| ts.pick(&lines.colunits).get(nth).copied())
                     .map(|n| (n, 3, Item::Key(key)))
             }
-            Site::Element(name, n) => self
-                .lines()
-                .elements
-                .get(&(name, n))
-                .copied()
-                .map(|n| (n, 2, Item::PrefixOnly)),
+            Site::Element(name, n) => {
+                lookup_line(&self.lines().elements, &(name, n)).map(|n| (n, 2, Item::PrefixOnly))
+            }
             Site::Header(ts) => (*ts.pick(&self.lines().headers)).map(|n| (n, 1, Item::Header(ts))),
             Site::Column(ts, c) => {
                 (*ts.pick(&self.lines().headers)).map(|n| (n, cell(c), Item::Header(ts)))

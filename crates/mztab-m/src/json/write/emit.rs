@@ -4,17 +4,19 @@ use core::fmt::{self, Write as _};
 
 use super::unwritable;
 use crate::json::lexer::is_number;
-use crate::json::value::{JsonEscaper, write_escaped, write_string};
+use crate::json::value::{JsonEscaper, write_escaped, write_string_to};
 use crate::model::List;
 use crate::model::colunit::{ColUnit, SpectraRef};
-use crate::model::table::OptColumn;
+use crate::model::table::{OptColumn, OptTarget};
 use crate::param::{ExtendedParam, Param};
 use crate::tsv::splitter::Splitter;
 use crate::value::NULL;
+use crate::value::ascii::{fmt_i32, fmt_u32};
 use crate::value::cell::Cell;
 use crate::value::decimal::{Decimal, DecimalKind};
 use crate::value::text::{Raw, Text};
-use crate::vocab::field::PublicationItem;
+use crate::vocab::field::{AmbiguityCode, PublicationItem};
+use crate::vocab::version::Version;
 use crate::write::error::WriteError;
 use crate::write::render::{bad_invalid_reason, bad_raw_reason};
 
@@ -87,12 +89,12 @@ impl ListChecker {
 ///
 /// Underlying `fmt::Error` is latched in `err` so callers never propagate
 /// per-token errors (which avoids unhit `?` branches on in-memory `&mut String`).
-pub(super) struct JsonWriter<'a> {
-    out: &'a mut dyn fmt::Write,
+pub(super) struct JsonWriter<'a, W: fmt::Write + ?Sized> {
+    out: &'a mut W,
     err: bool,
 }
 
-impl fmt::Write for JsonWriter<'_> {
+impl<W: fmt::Write + ?Sized> fmt::Write for JsonWriter<'_, W> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         if self.err {
             return Err(fmt::Error);
@@ -105,8 +107,8 @@ impl fmt::Write for JsonWriter<'_> {
     }
 }
 
-impl<'a> JsonWriter<'a> {
-    pub(super) fn new(out: &'a mut dyn fmt::Write) -> Self {
+impl<'a, W: fmt::Write + ?Sized> JsonWriter<'a, W> {
+    pub(super) const fn new(out: &'a mut W) -> Self {
         Self { out, err: false }
     }
 
@@ -128,23 +130,38 @@ impl<'a> JsonWriter<'a> {
 
     pub(super) fn str(&mut self, s: &str) {
         if !self.err {
-            let _ = write_string(self, s).ok();
-        }
-    }
-
-    fn fmt(&mut self, args: fmt::Arguments<'_>) {
-        if !self.err {
-            let _ = self.write_fmt(args).ok();
+            let _ = write_string_to(self, s).ok();
         }
     }
 
     pub(super) fn u32(&mut self, n: u32) {
-        self.fmt(format_args!("{n}"));
+        self.raw(fmt_u32(n).as_str());
+    }
+
+    fn i32(&mut self, n: i32) {
+        self.raw(fmt_i32(n).as_str());
     }
 
     pub(super) fn opt_ident(&mut self, opt: &OptColumn<'_>) {
         self.char('"');
-        self.fmt(format_args!("{}_", opt.target));
+        match opt.target {
+            OptTarget::Global => self.raw("global_"),
+            OptTarget::Assay(id) => {
+                self.raw("assay[");
+                self.u32(id.get());
+                self.raw("]_");
+            }
+            OptTarget::StudyVariable(id) => {
+                self.raw("study_variable[");
+                self.u32(id.get());
+                self.raw("]_");
+            }
+            OptTarget::MsRun(id) => {
+                self.raw("ms_run[");
+                self.u32(id.get());
+                self.raw("]_");
+            }
+        }
         if !self.err {
             let _ = write_escaped(self, opt.name.as_str()).ok();
         }
@@ -161,7 +178,9 @@ impl<'a> JsonWriter<'a> {
         }
         self.raw("{");
         if let Some(id) = id {
-            self.fmt(format_args!("\"id\":{id},"));
+            self.raw("\"id\":");
+            self.u32(id);
+            self.char(',');
         }
         self.raw("\"cv_label\":");
         match param {
@@ -194,11 +213,37 @@ impl<'a> JsonWriter<'a> {
         }
     }
 
-    pub(super) fn meta_display(&mut self, value: Option<Result<&dyn fmt::Display, &str>>) {
-        match value {
+    pub(super) fn meta_version(&mut self, field: Option<&Cell<'_, Version>>) {
+        match field {
             None => self.raw("null"),
-            Some(Ok(v)) => self.fmt(format_args!("\"{v}\"")),
-            Some(Err(r)) => self.str(r),
+            Some(Cell::Null) => self.raw("\"null\""),
+            Some(Cell::Value(v)) => {
+                self.char('"');
+                self.u32(u32::from(v.major));
+                self.char('.');
+                self.u32(u32::from(v.minor));
+                self.char('.');
+                self.u32(u32::from(v.patch));
+                self.raw("-M\"");
+            }
+            Some(Cell::Invalid(r)) => self.str(r.as_str()),
+        }
+    }
+
+    pub(super) fn meta_str_cell<T>(
+        &mut self,
+        field: Option<&Cell<'_, T>>,
+        as_str: impl FnOnce(&T) -> &str,
+    ) {
+        match field {
+            None => self.raw("null"),
+            Some(Cell::Null) => self.raw("\"null\""),
+            Some(Cell::Value(v)) => {
+                self.char('"');
+                self.raw(as_str(v));
+                self.char('"');
+            }
+            Some(Cell::Invalid(r)) => self.str(r.as_str()),
         }
     }
 
@@ -318,16 +363,36 @@ impl<'a> JsonWriter<'a> {
         }
     }
 
-    pub(super) fn cell_int(&mut self, value: Option<&dyn fmt::Display>, invalid: Option<&Raw<'_>>) {
+    pub(super) fn cell_u32(&mut self, value: Option<u32>, invalid: Option<&Raw<'_>>) {
         match (value, invalid) {
-            (Some(v), _) => self.fmt(format_args!("{v}")),
+            (Some(v), _) => self.u32(v),
+            (None, Some(r)) => self.int_invalid(r.as_str()),
+            (None, None) => self.raw("null"),
+        }
+    }
+
+    pub(super) fn cell_i32(&mut self, value: Option<i32>, invalid: Option<&Raw<'_>>) {
+        match (value, invalid) {
+            (Some(v), _) => self.i32(v),
+            (None, Some(r)) => self.int_invalid(r.as_str()),
+            (None, None) => self.raw("null"),
+        }
+    }
+
+    pub(super) fn cell_ambiguity(
+        &mut self,
+        value: Option<AmbiguityCode>,
+        invalid: Option<&Raw<'_>>,
+    ) {
+        match (value, invalid) {
+            (Some(v), _) => self.raw(v.as_str()),
             (None, Some(r)) => self.int_invalid(r.as_str()),
             (None, None) => self.raw("null"),
         }
     }
 
     fn int_invalid(&mut self, s: &str) {
-        if is_number(s) && !s.contains(['.', 'e', 'E']) && s != "-0" {
+        if is_number(s) && !s.bytes().any(|b| matches!(b, b'.' | b'e' | b'E')) && s != "-0" {
             self.raw(s);
         } else {
             self.str(s);
@@ -369,10 +434,9 @@ impl<'a> JsonWriter<'a> {
             Cell::Value(list) => {
                 if list.iter().all(|c| c.value().is_some()) {
                     self.write_array_iter(list.iter().filter_map(Cell::value), |w, sr| {
-                        w.fmt(format_args!(
-                            "{{\"ms_run\":{},\"reference\":",
-                            sr.ms_run.get()
-                        ));
+                        w.raw("{\"ms_run\":");
+                        w.u32(sr.ms_run.get());
+                        w.raw(",\"reference\":");
                         match &sr.reference {
                             Some(reference) => w.str(reference.as_str()),
                             None => w.raw("null"),

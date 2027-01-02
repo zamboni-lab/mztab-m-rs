@@ -5,7 +5,7 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use super::error::WriteError;
-use super::line::{header_line, metadata_line, row_line, unknown_line};
+use super::line::{StableLabel, header_line, metadata_line, row_line, unknown_line};
 use super::sink::Out;
 use crate::meta::key::MtdKey;
 use crate::model::layout::LineEnding;
@@ -48,7 +48,7 @@ impl<W: fmt::Write> TsvWriter<W> {
 
     fn with_out(
         &mut self,
-        f: impl FnOnce(&mut Out<'_>) -> Result<(), WriteError>,
+        f: impl FnOnce(&mut Out<'_, W>) -> Result<(), WriteError>,
     ) -> Result<(), WriteError> {
         let mut out = Out::new(&mut self.out);
         let res = f(&mut out);
@@ -137,7 +137,7 @@ impl<W: fmt::Write> TsvWriter<W> {
         self.with_out(|out| out.ending(LineEnding::Lf))
     }
 
-    fn start_table<S: Copy + fmt::Display, R>(
+    fn start_table<S: StableLabel, R>(
         &mut self,
         section: TableSection,
         header: &Header<'_, S>,

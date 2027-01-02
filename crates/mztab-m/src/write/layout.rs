@@ -11,15 +11,15 @@ use crate::vocab::section::TableSection;
 
 /// The writer: the output plus whether the last line is still open (the
 /// source's last line had no line break and more lines follow).
-struct Writer<'o, 'r, 'a> {
-    out: Out<'o>,
+struct Writer<'o, 'r, 'a, W: fmt::Write + ?Sized> {
+    out: Out<'o, W>,
     mztab: &'r MzTab<'a>,
     slots: TableSlots,
     open: bool,
     wrote_any: bool,
 }
 
-impl<'r, 'a> Writer<'_, 'r, 'a> {
+impl<'r, 'a, W: fmt::Write + ?Sized> Writer<'_, 'r, 'a, W> {
     /// Writes a canonical line (`\n`-terminated).
     fn canonical(&mut self, item: &Item<'r, 'a>) -> Result<(), WriteError> {
         self.close()?;
@@ -123,7 +123,10 @@ impl<'r, 'a> Writer<'_, 'r, 'a> {
 }
 
 /// Writes `mztab` preserving its [`SourceLayout`](crate::SourceLayout).
-pub(super) fn write_layout(mztab: &MzTab<'_>, out: &mut dyn fmt::Write) -> Result<(), WriteError> {
+pub(super) fn write_layout<W: fmt::Write + ?Sized>(
+    mztab: &MzTab<'_>,
+    out: &mut W,
+) -> Result<(), WriteError> {
     if mztab.layout.lines.is_empty() {
         if mztab.layout.bom {
             out.write_str("\u{feff}").map_err(|_| WriteError::Fmt)?;
@@ -192,8 +195,8 @@ fn last_section_lines(lines: &[SourceLine<'_>]) -> (Option<usize>, [Option<usize
     (last_metadata, last_table)
 }
 
-fn append_unplaced_tables<'r, 'a>(
-    w: &mut Writer<'_, 'r, 'a>,
+fn append_unplaced_tables<'r, 'a, W: fmt::Write + ?Sized>(
+    w: &mut Writer<'_, 'r, 'a, W>,
     pending: &mut Pending<'r, 'a>,
 ) -> Result<(), WriteError> {
     for section in TableSection::ALL {
@@ -211,9 +214,9 @@ fn append_unplaced_tables<'r, 'a>(
 
 /// Writes `mztab` in canonical TSV form without inspecting layout history
 /// and without cloning `mztab`.
-pub(super) fn write_canonical_opts(
+pub(super) fn write_canonical_opts<W: fmt::Write + ?Sized>(
     mztab: &MzTab<'_>,
-    out: &mut dyn fmt::Write,
+    out: &mut W,
     keep_comments: bool,
 ) -> Result<(), WriteError> {
     let entries = mztab.metadata.entries();

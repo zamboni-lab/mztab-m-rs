@@ -1,13 +1,12 @@
 //! Small molecule evidence (`SME`) row validation.
 
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use super::row::{Positions, Rows, StableCols, duplicates, refs};
+use super::row::{Positions, Rows, SortedSet, StableCols, duplicates, refs};
 use crate::diag::code::Code;
 use crate::diag::finding::Detail;
 use crate::diag::severity::Severity;
-use crate::id::MsRunId;
+use crate::id::{IndexMap, MsRunId};
 use crate::model::document::MzTab;
 use crate::model::rows::SmeRow;
 use crate::model::table::{SmeColumn, SmeId};
@@ -26,10 +25,10 @@ const fn sme_col(c: SmeColumn) -> usize {
 }
 
 struct SmeCtx<'a> {
-    run_formats: BTreeMap<MsRunId, (Option<&'a str>, Option<&'a str>)>,
+    run_formats: IndexMap<MsRunId, (Option<&'a str>, Option<&'a str>)>,
     cols: SmeCols,
     positions: Positions,
-    referenced: BTreeSet<SmeId>,
+    referenced: SortedSet<SmeId>,
     must_be_referenced: bool,
 }
 
@@ -58,7 +57,7 @@ pub(super) fn sme_rows(mztab: &MzTab<'_>, rules: RuleSet, report: &mut Report<'_
             .flat_map(|row| refs(&row.sme_id_refs))
             .collect()
     } else {
-        BTreeSet::new()
+        SortedSet::default()
     };
     let run_formats = mztab
         .metadata
@@ -103,7 +102,7 @@ fn check_row(row: &SmeRow<'_>, ctx: &SmeCtx<'_>, r: &mut Rows<'_, '_, '_>) {
         .flatten()
         .filter_map(Cell::value)
     {
-        match ctx.run_formats.get(&spectrum.ms_run) {
+        match ctx.run_formats.get(spectrum.ms_run) {
             None => dangling.push(spectrum.ms_run),
             Some(&(Some(accession), file_format)) => {
                 if let Some(ref_text) = &spectrum.reference

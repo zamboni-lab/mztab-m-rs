@@ -1,10 +1,9 @@
 //! Parameter grammar parser and located error types.
 
-use alloc::borrow::Cow;
 use core::fmt;
 
 use super::{Accession, Param, ParamText};
-use crate::value::text::find_control;
+use crate::value::ascii::find_control;
 
 /// What is wrong with a parameter.
 ///
@@ -170,8 +169,8 @@ fn split_fields(inner: &str, total_len: usize, mode: Mode) -> Result<Fields<'_>,
             let at = base + (rest.len() - value.len()) + 1;
             return Ok((fields, Some((value.trim_end_matches(' '), at))));
         }
-        let scanned = scan_field(rest, base)?;
-        if strict_delims && unquoted_delim.is_none() {
+        let scanned = scan_field(rest, base, strict_delims)?;
+        if unquoted_delim.is_none() {
             unquoted_delim = scanned.unquoted_delim;
         }
         if let Some(slot) = fields.get_mut(found) {
@@ -207,7 +206,11 @@ struct ScannedField<'a> {
     next: Option<(&'a str, usize)>,
 }
 
-fn scan_field(rest: &str, base: usize) -> Result<ScannedField<'_>, ParamError> {
+fn scan_field(
+    rest: &str,
+    base: usize,
+    strict_delims: bool,
+) -> Result<ScannedField<'_>, ParamError> {
     let body = rest.trim_start_matches(' ');
     let body_at = base + (rest.len() - body.len());
     if let Some(quoted) = body.strip_prefix('"') {
@@ -224,26 +227,41 @@ fn scan_field(rest: &str, base: usize) -> Result<ScannedField<'_>, ParamError> {
         } else {
             return Err(err(ParamErrorKind::StrayQuote, end_at + 1));
         };
-        let text =
-            (!inside.is_empty()).then(|| ParamText::from_cow_unchecked(Cow::Borrowed(inside)));
+        let text = (!inside.is_empty()).then(|| ParamText::from_borrowed_unchecked(inside));
         return Ok(ScannedField {
             text,
             unquoted_delim: None,
             next,
         });
     }
-    let (prefix, after_comma) = body
-        .split_once(',')
-        .map_or((body, None), |(p, a)| (p, Some(a)));
-    let text = prefix.trim_end_matches(' ');
-    if let Some(q) = text.find('"') {
+    let mut comma_at = None;
+    let mut quote_at = None;
+    let mut delim_at = None;
+    let mut last_non_space = None;
+    for (i, &b) in body.as_bytes().iter().enumerate() {
+        if b == b',' {
+            comma_at = Some(i);
+            break;
+        }
+        if b == b'"' {
+            quote_at.get_or_insert(i);
+        } else if strict_delims && matches!(b, b'[' | b']' | b'|') {
+            delim_at.get_or_insert(i);
+        }
+        if b != b' ' {
+            last_non_space = Some(i);
+        }
+    }
+    if let Some(q) = quote_at {
         return Err(err(ParamErrorKind::StrayQuote, body_at + q + 1));
     }
-    let unquoted_delim = text.find(['[', ']', '|']).map(|d| body_at + d + 1);
-    let next = after_comma.map(|a| (a, body_at + prefix.len() + 1));
+    let text_end = last_non_space.map_or(0, |i| i + 1);
+    let text = body.get(..text_end).unwrap_or_default();
+    let unquoted_delim = delim_at.map(|d| body_at + d + 1);
+    let next = comma_at.map(|c| (body.get(c + 1..).unwrap_or_default(), body_at + c + 1));
     // `text` has no quote and no control character (checked by caller), so
     // only emptiness remains.
-    let parsed = (!text.is_empty()).then(|| ParamText::from_cow_unchecked(Cow::Borrowed(text)));
+    let parsed = (!text.is_empty()).then(|| ParamText::from_borrowed_unchecked(text));
     Ok(ScannedField {
         text: parsed,
         unquoted_delim,

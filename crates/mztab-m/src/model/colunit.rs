@@ -79,7 +79,7 @@ impl fmt::Display for ColUnit<'_> {
 pub enum SpectraRefError {
     /// It is neither `ms_run[n]` nor `ms_run[n]:reference` for a positive `n`.
     MsRun,
-    /// The reference after the colon is not a valid [`PartText`].
+    /// The reference after the colon is not a valid [`PartText`] (see [`TextError`]).
     Reference(TextError),
 }
 

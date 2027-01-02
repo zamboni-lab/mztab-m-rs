@@ -232,6 +232,17 @@ impl MtdKey {
             | Self::ColunitSmallMoleculeEvidence => V::ColUnit,
         }
     }
+
+    /// Emits this key as static strings and `u32` indices without going through
+    /// `core::fmt::write`.
+    pub(crate) fn write_to<W: ?Sized, E>(
+        self,
+        sink: &mut W,
+        write_str: fn(&mut W, &str) -> Result<(), E>,
+        write_u32: fn(&mut W, u32) -> Result<(), E>,
+    ) -> Result<(), E> {
+        codec::write_key(self, sink, write_str, write_u32)
+    }
 }
 
 const fn ms_run_kind(sub: MsRunKey) -> ValueKind {

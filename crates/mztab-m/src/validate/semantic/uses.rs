@@ -1,7 +1,6 @@
 //! Collecting CV parameter sites and `opt_*_cv_*` column headers.
 
-use alloc::borrow::Cow;
-use alloc::collections::BTreeSet;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::cv::Target;
@@ -21,11 +20,26 @@ use crate::value::cell::Cell;
 use crate::vocab::field::Datatype;
 use crate::vocab::section::TableSection;
 
+/// Compact parameter reference avoiding inline 96 B `Param` bloat in `Use`.
+pub(super) enum UseParam<'r> {
+    Borrowed(&'r Param<'r>),
+    Owned(Box<Param<'r>>),
+}
+
+impl<'r> UseParam<'r> {
+    pub(super) fn as_param(&self) -> &Param<'r> {
+        match self {
+            Self::Borrowed(param) => param,
+            Self::Owned(param) => param,
+        }
+    }
+}
+
 /// One CV parameter in the model, where it is, and the rule field it
 /// fills (with its scope: an element or row).
 pub(super) struct Use<'r> {
     pub(super) site: Site,
-    pub(super) param: Cow<'r, Param<'r>>,
+    pub(super) param: UseParam<'r>,
     pub(super) slot: Option<(Target, u32)>,
 }
 
@@ -37,14 +51,14 @@ pub(super) struct ColumnTerm<'r> {
 
 /// The CV parameters of the metadata and the tables.
 pub(super) fn collect<'r>(mztab: &'r MzTab<'_>) -> Vec<Use<'r>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(32);
     collect_metadata(mztab, &mut out);
     collect_tables(mztab, &mut out);
     out
 }
 
 fn collect_metadata<'r>(mztab: &'r MzTab<'_>, out: &mut Vec<Use<'r>>) {
-    let param_svs: BTreeSet<StudyVariableId> = mztab
+    let mut param_svs: Vec<StudyVariableId> = mztab
         .metadata
         .study_variable_group
         .values()
@@ -57,19 +71,21 @@ fn collect_metadata<'r>(mztab: &'r MzTab<'_>, out: &mut Vec<Use<'r>>) {
                 .filter_map(|c| c.value().copied())
         })
         .collect();
+    param_svs.sort_unstable();
+    param_svs.dedup();
     let (mut summary_nth, mut feature_nth, mut evidence_nth) = (0_usize, 0_usize, 0_usize);
     for (key, value) in mztab.metadata.entries() {
         let slot = slot(key);
         match value {
             ValueRef::Param(Cell::Value(param)) => out.push(Use {
                 site: Site::Value(key),
-                param: Cow::Borrowed(param),
+                param: UseParam::Borrowed(param),
                 slot,
             }),
             ValueRef::ParamList(Cell::Value(list)) => {
                 out.extend(list.iter().filter_map(Cell::value).map(|param| Use {
                     site: Site::Value(key),
-                    param: Cow::Borrowed(param),
+                    param: UseParam::Borrowed(param),
                     slot,
                 }));
             }
@@ -77,25 +93,25 @@ fn collect_metadata<'r>(mztab: &'r MzTab<'_>, out: &mut Vec<Use<'r>>) {
                 for extended in list.iter().filter_map(Cell::value) {
                     out.push(Use {
                         site: Site::Value(key),
-                        param: Cow::Borrowed(extended.param()),
+                        param: UseParam::Borrowed(extended.param()),
                         slot,
                     });
                     // The nested parameter is a value, not a term of the field.
                     out.extend(extended.nested().map(|param| Use {
                         site: Site::Value(key),
-                        param: Cow::Borrowed(param),
+                        param: UseParam::Borrowed(param),
                         slot: None,
                     }));
                 }
             }
             ValueRef::Text(Cell::Value(text)) => {
                 if let MtdKey::StudyVariable(id, StudyVariableKey::Name) = key
-                    && param_svs.contains(&id)
+                    && param_svs.binary_search(&id).is_ok()
                     && let Ok(param) = Param::parse(text.as_str())
                 {
                     out.push(Use {
                         site: Site::Value(key),
-                        param: Cow::Owned(param),
+                        param: UseParam::Owned(Box::new(param)),
                         slot: None,
                     });
                 }
@@ -122,7 +138,7 @@ fn collect_metadata<'r>(mztab: &'r MzTab<'_>, out: &mut Vec<Use<'r>>) {
                 if let Cell::Value(unit) = cell {
                     out.push(Use {
                         site: Site::Nth(key, n),
-                        param: Cow::Borrowed(&unit.param),
+                        param: UseParam::Borrowed(&unit.param),
                         slot,
                     });
                 }
@@ -157,7 +173,7 @@ fn collect_tables<'r>(mztab: &'r MzTab<'_>, out: &mut Vec<Use<'r>>) {
             if let Cell::Value(param) = &row.isotopomer {
                 out.push(Use {
                     site: cell_site(TableSection::Smf, i, at),
-                    param: Cow::Borrowed(param),
+                    param: UseParam::Borrowed(param),
                     slot: None,
                 });
             }
@@ -196,7 +212,7 @@ fn cell_use<'r>(
         let scope = u32::try_from(row).unwrap_or(u32::MAX);
         out.push(Use {
             site: cell_site(section, row, at),
-            param: Cow::Borrowed(param),
+            param: UseParam::Borrowed(param),
             slot: Some((target, scope)),
         });
     }

@@ -3,32 +3,57 @@
 use core::fmt;
 
 use super::error::WriteError;
-use super::render::{Render, RenderRow, render_value};
+use super::render::{Render, RenderRow, render_element_id, render_value};
 use super::sink::Out;
 use crate::meta::key::MtdKey;
 use crate::model::layout::ExtraLine;
 use crate::model::meta_value::ValueRef;
-use crate::model::table::{Column, Header};
+use crate::model::table::{
+    AbundanceColumn, Column, Header, OptTarget, SmeColumn, SmfColumn, SmlColumn,
+};
 use crate::tsv::table::Slot;
 use crate::value::NULL;
 use crate::value::text::Raw;
 use crate::vocab::section::TableSection;
 
+/// Static label accessor for stable table columns.
+pub(super) trait StableLabel: Copy {
+    fn stable_label(self) -> &'static str;
+}
+
+impl StableLabel for SmlColumn {
+    fn stable_label(self) -> &'static str {
+        self.label()
+    }
+}
+
+impl StableLabel for SmfColumn {
+    fn stable_label(self) -> &'static str {
+        self.label()
+    }
+}
+
+impl StableLabel for SmeColumn {
+    fn stable_label(self) -> &'static str {
+        self.label()
+    }
+}
+
 /// Writes `MTD\tkey\tvalue` (no line ending).
-pub(crate) fn metadata_line(
-    out: &mut Out<'_>,
+pub(crate) fn metadata_line<W: fmt::Write + ?Sized>(
+    out: &mut Out<'_, W>,
     key: MtdKey,
     value: ValueRef<'_, '_>,
 ) -> Result<(), WriteError> {
     out.str("MTD\t")?;
-    out.display(&key)?;
+    key.write_to(out, Out::str, Out::u32)?;
     out.str("\t")?;
     render_value(value, out)
 }
 
 /// Writes an unknown metadata line (no line ending).
-pub(crate) fn unknown_line(
-    out: &mut Out<'_>,
+pub(crate) fn unknown_line<W: fmt::Write + ?Sized>(
+    out: &mut Out<'_, W>,
     key: &Raw<'_>,
     value: &Raw<'_>,
 ) -> Result<(), WriteError> {
@@ -39,8 +64,8 @@ pub(crate) fn unknown_line(
 }
 
 /// Writes a header line (no line ending).
-pub(super) fn header_line<S: fmt::Display>(
-    out: &mut Out<'_>,
+pub(super) fn header_line<W: fmt::Write + ?Sized, S: StableLabel>(
+    out: &mut Out<'_, W>,
     section: TableSection,
     header: &Header<'_, S>,
 ) -> Result<(), WriteError> {
@@ -48,8 +73,38 @@ pub(super) fn header_line<S: fmt::Display>(
     for column in &header.columns {
         out.str("\t")?;
         match column {
+            Column::Stable(stable) => out.str(stable.stable_label())?,
+            Column::Abundance(abundance) => match abundance {
+                AbundanceColumn::Assay(id) => {
+                    out.str("abundance_")?;
+                    render_element_id(out, "assay", id.get())?;
+                }
+                AbundanceColumn::StudyVariable(id) => {
+                    out.str("abundance_")?;
+                    render_element_id(out, "study_variable", id.get())?;
+                }
+                AbundanceColumn::VariationStudyVariable(id) => {
+                    out.str("abundance_variation_")?;
+                    render_element_id(out, "study_variable", id.get())?;
+                }
+            },
+            Column::IdConfidence(id) => {
+                render_element_id(out, "id_confidence_measure", id.get())?;
+            }
+            Column::Opt(opt) => {
+                out.str("opt_")?;
+                match opt.target {
+                    OptTarget::Global => out.str("global")?,
+                    OptTarget::Assay(id) => render_element_id(out, "assay", id.get())?,
+                    OptTarget::StudyVariable(id) => {
+                        render_element_id(out, "study_variable", id.get())?;
+                    }
+                    OptTarget::MsRun(id) => render_element_id(out, "ms_run", id.get())?,
+                }
+                out.str("_")?;
+                out.str(opt.name.as_str())?;
+            }
             Column::Unknown(raw) => out.checked(raw.as_str())?,
-            other => out.display(other)?,
         }
     }
     Ok(())
@@ -57,8 +112,8 @@ pub(super) fn header_line<S: fmt::Display>(
 
 /// Writes a row line (no line ending). Cells missing from a short row are
 /// written as `null`.
-pub(crate) fn row_line<'a, R: RenderRow<'a>>(
-    out: &mut Out<'_>,
+pub(crate) fn row_line<'a, W: fmt::Write + ?Sized, R: RenderRow<'a>>(
+    out: &mut Out<'_, W>,
     section: TableSection,
     slots: &[Slot<R::Column>],
     row: &R,
@@ -90,7 +145,11 @@ pub(crate) fn row_line<'a, R: RenderRow<'a>>(
     Ok(())
 }
 
-fn render_nth<T: Render>(out: &mut Out<'_>, cells: &[T], n: usize) -> Result<(), WriteError> {
+fn render_nth<W: fmt::Write + ?Sized, T: Render>(
+    out: &mut Out<'_, W>,
+    cells: &[T],
+    n: usize,
+) -> Result<(), WriteError> {
     match cells.get(n) {
         Some(cell) => cell.render(out),
         None => out.str(NULL),
@@ -98,7 +157,10 @@ fn render_nth<T: Render>(out: &mut Out<'_>, cells: &[T], n: usize) -> Result<(),
 }
 
 /// Writes an extra line (no line ending), checking it reads back as one.
-pub(super) fn extra_line(out: &mut Out<'_>, line: &ExtraLine<'_>) -> Result<(), WriteError> {
+pub(super) fn extra_line<W: fmt::Write + ?Sized>(
+    out: &mut Out<'_, W>,
+    line: &ExtraLine<'_>,
+) -> Result<(), WriteError> {
     let (text, bad_reason) = match line {
         ExtraLine::Blank(raw) => (
             raw.as_str(),

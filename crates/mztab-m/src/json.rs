@@ -73,14 +73,32 @@ pub fn write(mztab: &MzTab<'_>, out: &mut dyn fmt::Write) -> Result<(), WriteErr
     write::write(mztab, out)
 }
 
+const fn est_table_bytes(rows: usize, cols: usize) -> usize {
+    rows.saturating_mul(cols.saturating_mul(17).saturating_add(460))
+}
+
+const fn estimate_json_bytes(mztab: &MzTab<'_>) -> usize {
+    let mut bytes = 128_usize;
+    if let Some(t) = &mztab.sml {
+        bytes = bytes.saturating_add(est_table_bytes(t.rows.len(), t.header.columns.len()));
+    }
+    if let Some(t) = &mztab.smf {
+        bytes = bytes.saturating_add(est_table_bytes(t.rows.len(), t.header.columns.len()));
+    }
+    if let Some(t) = &mztab.sme {
+        bytes = bytes.saturating_add(est_table_bytes(t.rows.len(), t.header.columns.len()));
+    }
+    bytes
+}
+
 /// [`write()`] into a new `String`.
 ///
 /// # Errors
 ///
 /// As [`write()`].
 pub fn to_string(mztab: &MzTab<'_>) -> Result<String, WriteError> {
-    let mut out = String::new();
-    write(mztab, &mut out)?;
+    let mut out = String::with_capacity(estimate_json_bytes(mztab));
+    write::write_to(mztab, &mut out)?;
     Ok(out)
 }
 
@@ -106,4 +124,21 @@ pub fn to_string(mztab: &MzTab<'_>) -> Result<String, WriteError> {
 /// If `out` fails.
 pub fn write_findings(findings: &Findings, out: &mut dyn fmt::Write) -> fmt::Result {
     findings::write(findings, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{est_table_bytes, estimate_json_bytes};
+    use crate::model::document::MzTab;
+
+    #[test]
+    fn json_capacity_estimator_matches_formula() {
+        assert_eq!(est_table_bytes(2, 3), 2 * (3 * 17 + 460));
+        assert_eq!(estimate_json_bytes(&MzTab::default()), 128);
+        let parsed = crate::parse(
+            "SMH\tSML_ID\tchemical_name\nSML\t1\ta\nSFH\tSMF_ID\nSMF\t1\nSEH\tSME_ID\nSME\t1\n",
+        );
+        let expected = 128 + est_table_bytes(1, 2) + est_table_bytes(1, 1) + est_table_bytes(1, 1);
+        assert_eq!(estimate_json_bytes(&parsed.mztab), expected);
+    }
 }

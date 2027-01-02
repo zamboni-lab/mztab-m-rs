@@ -248,14 +248,17 @@ fn is_single_valid_param(cell: &Cell<'_, List<'_, Param<'_>>>) -> bool {
 }
 
 /// Writes `meta` as a JSCH JSON `metadata` object in schema key order.
-pub(super) fn write_metadata(meta: &Metadata<'_>, w: &mut JsonWriter<'_>) {
+pub(super) fn write_metadata<W: fmt::Write + ?Sized>(
+    meta: &Metadata<'_>,
+    w: &mut JsonWriter<'_, W>,
+) {
     w.raw("{\"prefix\":\"MTD\"");
     write_field(w, "mzTab-version", |w| {
-        write_display_cell(w, meta.version.as_ref());
+        w.meta_version(meta.version.as_ref());
     });
     write_field(w, "mzTab-ID", |w| w.meta_text(meta.id.as_ref()));
     write_field(w, "mzTab-profile", |w| {
-        write_display_cell(w, meta.profile.as_ref());
+        w.meta_str_cell(meta.profile.as_ref(), |p| p.as_str());
     });
     write_field(w, "title", |w| w.meta_text(meta.title.as_ref()));
     write_field(w, "description", |w| w.meta_text(meta.description.as_ref()));
@@ -331,23 +334,21 @@ pub(super) fn write_metadata(meta: &Metadata<'_>, w: &mut JsonWriter<'_>) {
     w.char('}');
 }
 
-fn write_field(w: &mut JsonWriter<'_>, key: &str, write_val: impl FnOnce(&mut JsonWriter<'_>)) {
+fn write_field<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    key: &str,
+    write_val: impl FnOnce(&mut JsonWriter<'_, W>),
+) {
     w.char(',');
     w.str(key);
     w.char(':');
     write_val(w);
 }
 
-fn write_display_cell<T: fmt::Display>(w: &mut JsonWriter<'_>, field: Option<&Cell<'_, T>>) {
-    w.meta_display(match field {
-        None => None,
-        Some(Cell::Null) => Some(Err(NULL)),
-        Some(Cell::Value(v)) => Some(Ok(v as &dyn fmt::Display)),
-        Some(Cell::Invalid(r)) => Some(Err(r.as_str())),
-    });
-}
-
-fn write_ref_cell<I: ElementId>(w: &mut JsonWriter<'_>, field: Option<&Cell<'_, I>>) {
+fn write_ref_cell<W: fmt::Write + ?Sized, I: ElementId>(
+    w: &mut JsonWriter<'_, W>,
+    field: Option<&Cell<'_, I>>,
+) {
     match field {
         None => w.meta_ref(None),
         Some(Cell::Null) => w.meta_ref(Some(Err(NULL))),
@@ -356,8 +357,8 @@ fn write_ref_cell<I: ElementId>(w: &mut JsonWriter<'_>, field: Option<&Cell<'_, 
     }
 }
 
-fn write_refs_cell<I: ElementId + fmt::Display>(
-    w: &mut JsonWriter<'_>,
+fn write_refs_cell<W: fmt::Write + ?Sized, I: ElementId + fmt::Display>(
+    w: &mut JsonWriter<'_, W>,
     field: Option<&Cell<'_, List<'_, I>>>,
 ) {
     match field {
@@ -376,11 +377,11 @@ fn write_refs_cell<I: ElementId + fmt::Display>(
     }
 }
 
-fn write_elements<K: IndexedKey + Ord + Copy, V>(
-    w: &mut JsonWriter<'_>,
+fn write_elements<W: fmt::Write + ?Sized, K: IndexedKey + Ord + Copy, V>(
+    w: &mut JsonWriter<'_, W>,
     map: &IndexMap<K, V>,
     active: impl Fn(&V) -> bool,
-    mut write_props: impl FnMut(&mut JsonWriter<'_>, &V),
+    mut write_props: impl FnMut(&mut JsonWriter<'_, W>, &V),
 ) {
     let mut any = false;
     for (id, value) in map.iter() {
@@ -401,7 +402,10 @@ fn write_elements<K: IndexedKey + Ord + Copy, V>(
     }
 }
 
-fn write_uri_elements(w: &mut JsonWriter<'_>, map: &IndexMap<Ix, Cell<'_, Text<'_>>>) {
+fn write_uri_elements<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<Ix, Cell<'_, Text<'_>>>,
+) {
     write_elements(
         w,
         map,
@@ -413,7 +417,10 @@ fn write_uri_elements(w: &mut JsonWriter<'_>, map: &IndexMap<Ix, Cell<'_, Text<'
     );
 }
 
-fn write_contacts(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::ContactId, Contact<'_>>) {
+fn write_contacts<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::ContactId, Contact<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -427,8 +434,8 @@ fn write_contacts(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::ContactId, C
     );
 }
 
-fn write_instruments(
-    w: &mut JsonWriter<'_>,
+fn write_instruments<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
     map: &IndexMap<crate::id::InstrumentId, Instrument<'_>>,
 ) {
     write_elements(
@@ -446,7 +453,10 @@ fn write_instruments(
     );
 }
 
-fn write_samples(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::SampleId, Sample<'_>>) {
+fn write_samples<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::SampleId, Sample<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -471,7 +481,10 @@ fn write_samples(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::SampleId, Sam
     );
 }
 
-fn write_protocols(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::ProtocolId, Protocol<'_>>) {
+fn write_protocols<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::ProtocolId, Protocol<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -492,7 +505,10 @@ fn write_protocols(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::ProtocolId,
     );
 }
 
-fn write_software(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::SoftwareId, Software<'_>>) {
+fn write_software<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::SoftwareId, Software<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -504,7 +520,10 @@ fn write_software(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::SoftwareId, 
     );
 }
 
-fn write_ms_runs(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::MsRunId, MsRun<'_>>) {
+fn write_ms_runs<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::MsRunId, MsRun<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -565,7 +584,10 @@ pub(super) const fn sv_is_active(sv: &StudyVariable<'_>) -> bool {
         || sv.factors.is_some()
 }
 
-fn write_assays(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::AssayId, Assay<'_>>) {
+fn write_assays<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::AssayId, Assay<'_>>,
+) {
     write_elements(w, map, assay_is_active, |w, a| {
         write_field(w, "name", |w| w.meta_text(a.name.as_ref()));
         write_field(w, "custom", |w| write_positioned_params(w, &a.custom));
@@ -585,8 +607,8 @@ fn write_assays(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::AssayId, Assay
     });
 }
 
-fn write_sv_groups(
-    w: &mut JsonWriter<'_>,
+fn write_sv_groups<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
     map: &IndexMap<crate::id::StudyVariableGroupId, StudyVariableGroup<'_>>,
 ) {
     write_elements(
@@ -605,7 +627,7 @@ fn write_sv_groups(
             write_field(w, "description", |w| w.meta_text(g.description.as_ref()));
             write_field(w, "type", |w| w.meta_param(g.type_.as_ref()));
             write_field(w, "datatype", |w| {
-                write_display_cell(w, g.datatype.as_ref());
+                w.meta_str_cell(g.datatype.as_ref(), |d| d.as_str());
             });
             write_field(w, "unit", |w| w.meta_param(g.unit.as_ref()));
             write_field(w, "study_variable_refs", |w| {
@@ -615,8 +637,8 @@ fn write_sv_groups(
     );
 }
 
-fn write_study_variables(
-    w: &mut JsonWriter<'_>,
+fn write_study_variables<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
     map: &IndexMap<crate::id::StudyVariableId, StudyVariable<'_>>,
 ) {
     write_elements(w, map, sv_is_active, |w, sv| {
@@ -638,7 +660,10 @@ fn write_study_variables(
     });
 }
 
-fn write_cvs(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::CvId, Cv<'_>>) {
+fn write_cvs<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::CvId, Cv<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -654,7 +679,10 @@ fn write_cvs(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::CvId, Cv<'_>>) {
     );
 }
 
-fn write_databases(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::DatabaseId, Database<'_>>) {
+fn write_databases<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<crate::id::DatabaseId, Database<'_>>,
+) {
     write_elements(
         w,
         map,
@@ -668,7 +696,10 @@ fn write_databases(w: &mut JsonWriter<'_>, map: &IndexMap<crate::id::DatabaseId,
     );
 }
 
-fn write_colunits(w: &mut JsonWriter<'_>, units: &[Cell<'_, crate::model::colunit::ColUnit<'_>>]) {
+fn write_colunits<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    units: &[Cell<'_, crate::model::colunit::ColUnit<'_>>],
+) {
     if units.is_empty() {
         w.raw("null");
         return;
@@ -683,7 +714,11 @@ fn write_colunits(w: &mut JsonWriter<'_>, units: &[Cell<'_, crate::model::coluni
     w.char(']');
 }
 
-fn write_null_padding(w: &mut JsonWriter<'_>, len: &mut u32, index: u32) {
+fn write_null_padding<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    len: &mut u32,
+    index: u32,
+) {
     let missing = index.saturating_sub(1).saturating_sub(*len);
     for _ in 0..missing {
         if *len > 0 {
@@ -694,8 +729,8 @@ fn write_null_padding(w: &mut JsonWriter<'_>, len: &mut u32, index: u32) {
     }
 }
 
-fn write_positioned_params<K: IndexedKey + Ord + Copy>(
-    w: &mut JsonWriter<'_>,
+fn write_positioned_params<W: fmt::Write + ?Sized, K: IndexedKey + Ord + Copy>(
+    w: &mut JsonWriter<'_, W>,
     map: &IndexMap<K, Cell<'_, List<'_, Param<'_>>>>,
 ) {
     if map.is_empty() {
@@ -730,7 +765,10 @@ fn write_positioned_params<K: IndexedKey + Ord + Copy>(
     w.char(']');
 }
 
-fn write_positioned_strings(w: &mut JsonWriter<'_>, map: &IndexMap<Ix, Cell<'_, Text<'_>>>) {
+fn write_positioned_strings<W: fmt::Write + ?Sized>(
+    w: &mut JsonWriter<'_, W>,
+    map: &IndexMap<Ix, Cell<'_, Text<'_>>>,
+) {
     if map.is_empty() {
         w.raw("null");
         return;

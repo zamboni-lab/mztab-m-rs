@@ -1,4 +1,4 @@
-//! JSON AST types and string escaping helper.
+//! JSON AST types and string escaping helpers.
 
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
@@ -80,9 +80,9 @@ impl<'a> ParsePool<'a> {
 }
 
 /// Adapts a `fmt::Write` sink to JSON-escape everything written to it.
-pub(super) struct JsonEscaper<'a>(pub(super) &'a mut dyn fmt::Write);
+pub(super) struct JsonEscaper<'a, W: fmt::Write + ?Sized>(pub(super) &'a mut W);
 
-impl fmt::Write for JsonEscaper<'_> {
+impl<W: fmt::Write + ?Sized> fmt::Write for JsonEscaper<'_, W> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         write_escaped(self.0, s)
     }
@@ -110,35 +110,52 @@ pub(crate) struct SyntaxError {
 ///
 /// Returns [`fmt::Error`] if writing to `out` fails.
 pub fn write_string(out: &mut dyn fmt::Write, text: &str) -> fmt::Result {
-    out.write_char('"')?;
+    write_string_to(out, text)
+}
+
+/// Monomorphized JSON quoted-string writer.
+pub(super) fn write_string_to<W: fmt::Write + ?Sized>(out: &mut W, text: &str) -> fmt::Result {
+    out.write_str("\"")?;
     write_escaped(out, text)?;
-    out.write_char('"')
+    out.write_str("\"")
+}
+
+const fn hex_digit(nibble: u8) -> u8 {
+    if nibble < 10 {
+        b'0' + nibble
+    } else {
+        b'a' + (nibble - 10)
+    }
 }
 
 /// Writes the JSON-escaped body of `text` without surrounding quotes.
-pub(super) fn write_escaped(out: &mut dyn fmt::Write, text: &str) -> fmt::Result {
+pub(super) fn write_escaped<W: fmt::Write + ?Sized>(out: &mut W, text: &str) -> fmt::Result {
     let mut start = 0;
-    for (idx, byte) in text.bytes().enumerate() {
-        let esc = match byte {
-            b'"' => "\\\"",
-            b'\\' => "\\\\",
-            // Escape `\r` concisely; remaining control bytes (`0x00..=0x1f`,
-            // including `\t` and `\n` when present) use `\u00XX`.
-            b'\r' => "\\r",
-            0..=0x1f => {
-                if idx > start {
-                    out.write_str(text.get(start..idx).unwrap_or_default())?;
-                }
-                write!(out, "\\u{byte:04x}")?;
-                start = idx + 1;
-                continue;
-            }
-            _ => continue,
-        };
+    for (idx, &byte) in text.as_bytes().iter().enumerate() {
+        if !crate::value::ascii::is_json_escape(byte) {
+            continue;
+        }
         if idx > start {
             out.write_str(text.get(start..idx).unwrap_or_default())?;
         }
-        out.write_str(esc)?;
+        match byte {
+            b'"' => out.write_str("\\\"")?,
+            b'\\' => out.write_str("\\\\")?,
+            // Escape `\r` concisely; remaining control bytes (`0x00..=0x1f`,
+            // including `\t` and `\n` when present) use `\u00XX`.
+            b'\r' => out.write_str("\\r")?,
+            _ => {
+                let buf = [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    hex_digit(byte >> 4),
+                    hex_digit(byte & 0x0F),
+                ];
+                out.write_str(core::str::from_utf8(&buf).unwrap_or_default())?;
+            }
+        }
         start = idx + 1;
     }
     if start < text.len() {
@@ -179,6 +196,7 @@ mod tests {
             ("\"\\", "\"\\\"\\\\\""),
             ("a\"b\\c\rd\x01\x1fe", "\"a\\\"b\\\\c\\rd\\u0001\\u001fe\""),
             ("\x00x\x1f", "\"\\u0000x\\u001f\""),
+            ("\x19\x1a", "\"\\u0019\\u001a\""),
         ];
         for (input, expected) in cases {
             let mut out = NonEmptyWrite(String::new());

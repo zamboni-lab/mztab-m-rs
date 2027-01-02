@@ -1,10 +1,10 @@
 //! [`ParamText`] and [`Accession`] primitives for parameters.
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use core::fmt;
 
-use crate::value::text::find_control;
+use crate::value::ascii::{find_control, needs_param_quotes};
+use crate::value::flex::FlexStr;
 
 /// Why a string cannot be a [`ParamText`].
 ///
@@ -61,7 +61,7 @@ impl core::error::Error for ParamTextError {}
 /// # Ok::<(), mztab_m::ParamTextError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParamText<'a>(Cow<'a, str>);
+pub struct ParamText<'a>(FlexStr<'a>);
 
 impl<'a> ParamText<'a> {
     /// Validates borrowed text.
@@ -72,7 +72,7 @@ impl<'a> ParamText<'a> {
     /// quote, a tab or a line break.
     pub fn new(text: &'a str) -> Result<Self, ParamTextError> {
         check_param_text(text)?;
-        Ok(Self(Cow::Borrowed(text)))
+        Ok(Self(FlexStr::from_borrowed(text)))
     }
 
     /// Validates owned text.
@@ -90,27 +90,27 @@ impl<'a> ParamText<'a> {
     /// ```
     pub fn owned(text: String) -> Result<ParamText<'static>, ParamTextError> {
         check_param_text(&text)?;
-        Ok(ParamText(Cow::Owned(text)))
+        Ok(ParamText(FlexStr::from_string(text)))
     }
 
     /// The text.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
-    pub(crate) fn into_cow(self) -> Cow<'a, str> {
-        self.0
+    pub(crate) fn into_static(self) -> ParamText<'static> {
+        ParamText(self.0.into_static())
     }
 
     /// Wraps text already known to be valid (it came from a `ParamText`).
-    pub(crate) const fn from_cow_unchecked(text: Cow<'a, str>) -> Self {
-        Self(text)
+    pub(super) const fn from_borrowed_unchecked(text: &'a str) -> Self {
+        Self(FlexStr::from_borrowed(text))
     }
 
     /// Whether the writer must quote this text.
     fn needs_quotes(&self) -> bool {
-        self.0.contains([',', '[', ']', '|']) || self.0.starts_with(' ') || self.0.ends_with(' ')
+        needs_param_quotes(self.as_str())
     }
 }
 
@@ -121,16 +121,18 @@ fn check_param_text(text: &str) -> Result<(), ParamTextError> {
     if let Some(offset) = find_control(text) {
         return Err(ParamTextError::ControlChar { offset });
     }
-    text.find('"')
+    text.as_bytes()
+        .iter()
+        .position(|&b| b == b'"')
         .map_or(Ok(()), |offset| Err(ParamTextError::Quote { offset }))
 }
 
 impl fmt::Display for ParamText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.needs_quotes() {
-            write!(f, "\"{}\"", self.0)
+            write!(f, "\"{}\"", self.as_str())
         } else {
-            f.write_str(&self.0)
+            f.write_str(self.as_str())
         }
     }
 }

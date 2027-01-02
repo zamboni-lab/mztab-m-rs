@@ -39,6 +39,15 @@ impl AmbiguityCode {
             Self::Both => 3,
         }
     }
+
+    /// The canonical single-digit string representation.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self.code() {
+            1 => "1",
+            2 => "2",
+            _ => "3",
+        }
+    }
 }
 
 impl FromStr for AmbiguityCode {
@@ -56,7 +65,7 @@ impl FromStr for AmbiguityCode {
 
 impl fmt::Display for AmbiguityCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.code())
+        f.write_str(self.as_str())
     }
 }
 

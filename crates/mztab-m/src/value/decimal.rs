@@ -1,8 +1,14 @@
 //! Lexical [`Decimal`] numbers preserving exact source representation.
 
-use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::string::ToString as _;
+use core::cmp::Ordering;
 use core::fmt;
+use core::hash::{Hash, Hasher};
+
+/// Maximum UTF-8 byte length stored inline inside [`Decimal`] on 64-bit targets
+/// while keeping `size_of::<Decimal<'_>>() == 24`.
+const DECIMAL_INLINE_CAP: usize = 21;
 
 /// How a [`Decimal`] lexeme relates to the mzTab number grammar.
 ///
@@ -75,6 +81,56 @@ impl fmt::Display for NumberError {
 
 impl core::error::Error for NumberError {}
 
+#[derive(Clone)]
+enum DecimalRepr<'a> {
+    Borrowed {
+        kind: DecimalKind,
+        text: &'a str,
+    },
+    Inline {
+        kind: DecimalKind,
+        len: u8,
+        buf: [u8; DECIMAL_INLINE_CAP],
+    },
+    Owned {
+        kind: DecimalKind,
+        text: Box<str>,
+    },
+}
+
+impl DecimalRepr<'_> {
+    #[inline]
+    const fn kind(&self) -> DecimalKind {
+        match self {
+            Self::Borrowed { kind, .. } | Self::Inline { kind, .. } | Self::Owned { kind, .. } => {
+                *kind
+            }
+        }
+    }
+
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed { text, .. } => text,
+            Self::Inline { len, buf, .. } => buf
+                .get(..usize::from(*len))
+                .and_then(|bytes| core::str::from_utf8(bytes).ok())
+                .unwrap_or_default(),
+            Self::Owned { text, .. } => text,
+        }
+    }
+}
+
+#[inline]
+fn try_inline_decimal(kind: DecimalKind, text: &str) -> Option<DecimalRepr<'static>> {
+    let bytes = text.as_bytes();
+    let mut buf = [0_u8; DECIMAL_INLINE_CAP];
+    let dst = buf.get_mut(..bytes.len())?;
+    dst.copy_from_slice(bytes);
+    let len = u8::try_from(bytes.len()).unwrap_or_default();
+    Some(DecimalRepr::Inline { kind, len, buf })
+}
+
 /// A number cell, kept as its original lexeme.
 ///
 /// The lexeme is never reformatted, so `1.50` is written back as `1.50`. This
@@ -94,10 +150,33 @@ impl core::error::Error for NumberError {}
 /// assert_eq!(a.to_string(), "1.50");
 /// # Ok::<(), mztab_m::NumberError>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Decimal<'a> {
-    lexeme: Cow<'a, str>,
-    kind: DecimalKind,
+#[derive(Clone)]
+pub struct Decimal<'a>(DecimalRepr<'a>);
+
+impl PartialEq for Decimal<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.kind() == other.kind() && self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Decimal<'_> {}
+
+impl Hash for Decimal<'_> {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+        self.kind().hash(state);
+    }
+}
+
+impl fmt::Debug for Decimal<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Decimal")
+            .field("lexeme", &self.as_str())
+            .field("kind", &self.kind())
+            .finish()
+    }
 }
 
 impl<'a> Decimal<'a> {
@@ -112,10 +191,7 @@ impl<'a> Decimal<'a> {
     /// Returns a [`NumberError`] with the offset of the first bad character.
     pub fn parse(lexeme: &'a str) -> Result<Self, NumberError> {
         let kind = classify(lexeme)?;
-        Ok(Self {
-            lexeme: Cow::Borrowed(lexeme),
-            kind,
-        })
+        Ok(Self(DecimalRepr::Borrowed { kind, text: lexeme }))
     }
 
     /// Builds a conforming decimal from a finite `f64`, or `NaN`.
@@ -137,39 +213,58 @@ impl<'a> Decimal<'a> {
     #[must_use]
     pub fn from_f64(value: f64) -> Option<Decimal<'static>> {
         if value.is_nan() {
-            return Some(Decimal {
-                lexeme: Cow::Borrowed("NaN"),
+            return Some(Decimal(DecimalRepr::Borrowed {
                 kind: DecimalKind::NaN,
-            });
+                text: "NaN",
+            }));
         }
-        value.is_finite().then(|| Decimal {
-            lexeme: Cow::Owned(value.to_string()),
-            kind: DecimalKind::Decimal,
+        value.is_finite().then(|| {
+            let text = value.to_string();
+            let repr = try_inline_decimal(DecimalKind::Decimal, &text).unwrap_or_else(|| {
+                DecimalRepr::Owned {
+                    kind: DecimalKind::Decimal,
+                    text: text.into_boxed_str(),
+                }
+            });
+            Decimal(repr)
         })
     }
 
     /// The original lexeme.
     #[must_use]
+    #[inline]
     pub fn as_str(&self) -> &str {
-        &self.lexeme
+        self.0.as_str()
     }
 
     pub(crate) fn into_static(self) -> Decimal<'static> {
-        let lexeme = if self.kind == DecimalKind::NaN {
-            Cow::Borrowed("NaN")
-        } else {
-            Cow::Owned(self.lexeme.into_owned())
-        };
-        Decimal {
-            lexeme,
-            kind: self.kind,
+        match self.0 {
+            DecimalRepr::Borrowed {
+                kind: DecimalKind::NaN,
+                ..
+            } => Decimal(DecimalRepr::Borrowed {
+                kind: DecimalKind::NaN,
+                text: "NaN",
+            }),
+            DecimalRepr::Borrowed { kind, text } => {
+                let repr = try_inline_decimal(kind, text).unwrap_or_else(|| DecimalRepr::Owned {
+                    kind,
+                    text: Box::from(text),
+                });
+                Decimal(repr)
+            }
+            DecimalRepr::Inline { kind, len, buf } => {
+                Decimal(DecimalRepr::Inline { kind, len, buf })
+            }
+            DecimalRepr::Owned { kind, text } => Decimal(DecimalRepr::Owned { kind, text }),
         }
     }
 
     /// Which form the lexeme takes.
     #[must_use]
+    #[inline]
     pub const fn kind(&self) -> DecimalKind {
-        self.kind
+        self.0.kind()
     }
 
     /// The value as the nearest `f64`. Lexemes beyond the `f64` range
@@ -191,7 +286,7 @@ impl<'a> Decimal<'a> {
     pub fn to_f64(&self) -> f64 {
         // Every lexeme `classify` accepts is also accepted by core's float
         // parser (which is case-insensitive for `inf`, `infinity` and `nan`).
-        self.lexeme.parse().unwrap_or(f64::NAN)
+        self.as_str().parse().unwrap_or(f64::NAN)
     }
 
     /// The value as a finite `f64`, or `None` for `NaN`, infinities, and
@@ -208,79 +303,97 @@ impl<'a> Decimal<'a> {
     /// ```
     #[must_use]
     pub fn to_finite_f64(&self) -> Option<f64> {
-        matches!(self.kind, DecimalKind::Decimal | DecimalKind::Scientific)
+        matches!(self.kind(), DecimalKind::Decimal | DecimalKind::Scientific)
             .then(|| self.to_f64())
             .filter(|v| v.is_finite())
     }
 
     /// Exact lexical check for a strictly positive plain decimal (`> 0`).
     pub(crate) fn is_strictly_positive(&self) -> bool {
-        if self.kind != DecimalKind::Decimal {
+        if self.kind() != DecimalKind::Decimal {
             return false;
         }
-        let s = self.lexeme.as_ref();
-        if s.starts_with('-') {
+        let s = self.as_str().as_bytes();
+        if s.first() == Some(&b'-') {
             return false;
         }
-        let rest = s.strip_prefix('+').unwrap_or(s);
-        rest.bytes().any(|b| (b'1'..=b'9').contains(&b))
+        s.iter().any(|&b| (b'1'..=b'9').contains(&b))
     }
 
     /// Exact lexical comparison of two plain decimals, normalizing `-0`, `+0`, and `0.0`.
-    pub(crate) fn cmp_decimal(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        if self.kind != DecimalKind::Decimal || other.kind != DecimalKind::Decimal {
+    pub(crate) fn cmp_decimal(&self, other: &Self) -> Option<Ordering> {
+        if self.kind() != DecimalKind::Decimal || other.kind() != DecimalKind::Decimal {
             return None;
         }
-        let (a_neg, a_int, a_frac) = decimal_parts(&self.lexeme);
-        let (b_neg, b_int, b_frac) = decimal_parts(&other.lexeme);
-        Some(match (a_neg, b_neg) {
-            (true, false) => core::cmp::Ordering::Less,
-            (false, true) => core::cmp::Ordering::Greater,
-            (neg, _) => {
-                let mag = a_int
-                    .len()
-                    .cmp(&b_int.len())
-                    .then_with(|| a_int.cmp(b_int))
-                    .then_with(|| a_frac.cmp(b_frac));
-                if neg { mag.reverse() } else { mag }
-            }
-        })
+        let a = NormalizedDecimal::from_str(self.as_str());
+        let b = NormalizedDecimal::from_str(other.as_str());
+        Some(a.cmp_normalized(&b))
     }
 }
 
-fn decimal_parts(s: &str) -> (bool, &[u8], &[u8]) {
-    let (neg, unsigned) = match s.as_bytes().split_first() {
-        Some((b'-', rest)) => (true, rest),
-        Some((b'+', rest)) => (false, rest),
-        _ => (false, s.as_bytes()),
-    };
-    let (int_raw, frac_raw) =
-        unsigned
+/// Sign-magnitude canonical decomposition of an `xs:decimal` lexeme with
+/// leading integer zeros and trailing fractional zeros stripped, and zero
+/// normalized to non-negative (`neg = false`, empty digit slices).
+struct NormalizedDecimal<'a> {
+    neg: bool,
+    int_digits: &'a [u8],
+    frac_digits: &'a [u8],
+}
+
+impl<'a> NormalizedDecimal<'a> {
+    fn from_str(s: &'a str) -> Self {
+        let (neg, unsigned) = match s.as_bytes().split_first() {
+            Some((b'-', rest)) => (true, rest),
+            Some((b'+', rest)) => (false, rest),
+            _ => (false, s.as_bytes()),
+        };
+        let (int_raw, frac_raw) =
+            unsigned
+                .iter()
+                .position(|&b| b == b'.')
+                .map_or((unsigned, &[][..]), |dot| {
+                    (
+                        unsigned.get(..dot).unwrap_or_default(),
+                        unsigned.get(dot + 1..).unwrap_or_default(),
+                    )
+                });
+        let int_start = int_raw
             .iter()
-            .position(|&b| b == b'.')
-            .map_or((unsigned, &[][..]), |dot| {
-                (
-                    unsigned.get(..dot).unwrap_or_default(),
-                    unsigned.get(dot + 1..).unwrap_or_default(),
-                )
-            });
-    let int_start = int_raw
-        .iter()
-        .position(|&b| b != b'0')
-        .unwrap_or(int_raw.len());
-    let int = int_raw.get(int_start..).unwrap_or_default();
-    let frac_end = frac_raw
-        .iter()
-        .rposition(|&b| b != b'0')
-        .map_or(0, |i| i + 1);
-    let frac = frac_raw.get(..frac_end).unwrap_or_default();
-    let is_neg = neg && !(int.is_empty() && frac.is_empty());
-    (is_neg, int, frac)
+            .position(|&b| b != b'0')
+            .unwrap_or(int_raw.len());
+        let int_digits = int_raw.get(int_start..).unwrap_or_default();
+        let frac_end = frac_raw
+            .iter()
+            .rposition(|&b| b != b'0')
+            .map_or(0, |i| i + 1);
+        let frac_digits = frac_raw.get(..frac_end).unwrap_or_default();
+        Self {
+            neg: neg && !(int_digits.is_empty() && frac_digits.is_empty()),
+            int_digits,
+            frac_digits,
+        }
+    }
+
+    fn cmp_normalized(&self, other: &Self) -> Ordering {
+        match (self.neg, other.neg) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (neg, _) => {
+                let mag = self
+                    .int_digits
+                    .len()
+                    .cmp(&other.int_digits.len())
+                    .then_with(|| self.int_digits.cmp(other.int_digits))
+                    .then_with(|| self.frac_digits.cmp(other.frac_digits));
+                if neg { mag.reverse() } else { mag }
+            }
+        }
+    }
 }
 
 impl fmt::Display for Decimal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.lexeme)
+        f.write_str(self.as_str())
     }
 }
 
@@ -289,12 +402,14 @@ fn classify(s: &str) -> Result<DecimalKind, NumberError> {
     if s == "NaN" {
         return Ok(DecimalKind::NaN);
     }
-    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if unsigned == "INF" || unsigned == "Infinity" {
+    let bytes = s.as_bytes();
+    let (sign, mut rest) = match bytes.split_first() {
+        Some((b'+' | b'-', tail)) => (1_usize, tail),
+        _ => (0_usize, bytes),
+    };
+    if rest == b"INF" || rest == b"Infinity" {
         return Ok(DecimalKind::Infinity);
     }
-    let sign = s.len() - unsigned.len();
-    let mut rest = unsigned.as_bytes();
     let int_digits = count_digits(rest);
     rest = rest.get(int_digits..).unwrap_or(&[]);
     let mut frac_digits = 0;
@@ -460,5 +575,63 @@ mod tests {
         assert_eq!(cmp("-2", "-10"), Some(Ordering::Greater));
         assert_eq!(cmp("NaN", "1"), None);
         assert_eq!(cmp("1", "1e2"), None);
+    }
+
+    #[test]
+    fn decimal_repr_sizes_inline_boundaries_and_traits() {
+        use super::{DECIMAL_INLINE_CAP, DecimalRepr};
+        use crate::value::flex::tests::test_hash;
+
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(size_of::<Decimal<'static>>(), 24, "Decimal size");
+            assert_eq!(
+                size_of::<crate::value::cell::Cell<'static, Decimal<'static>>>(),
+                32,
+                "Cell<Decimal> size"
+            );
+        }
+
+        let exact = "1".repeat(DECIMAL_INLINE_CAP);
+        let over = "2".repeat(DECIMAL_INLINE_CAP + 1);
+        let b_exact = Decimal::parse(&exact).expect("exact");
+        let s_exact = b_exact.clone().into_static();
+        assert!(matches!(s_exact.0, DecimalRepr::Inline { len: 21, .. }));
+        assert_eq!(s_exact.as_str(), exact);
+        assert_eq!(b_exact, s_exact);
+        assert_eq!(s_exact.clone().into_static(), s_exact);
+
+        let b_over = Decimal::parse(&over).expect("over");
+        let s_over = b_over.clone().into_static();
+        assert!(matches!(s_over.0, DecimalRepr::Owned { .. }));
+        assert_eq!(s_over.as_str(), over);
+        assert_eq!(b_over, s_over);
+        assert_eq!(s_over.clone().into_static(), s_over);
+
+        let nan = Decimal::parse("NaN").expect("nan").into_static();
+        assert!(matches!(
+            nan.0,
+            DecimalRepr::Borrowed {
+                kind: DecimalKind::NaN,
+                text: "NaN"
+            }
+        ));
+
+        assert_eq!(test_hash(&b_exact), test_hash(&s_exact));
+        assert_eq!(test_hash(&b_over), test_hash(&s_over));
+        assert_ne!(test_hash(&b_exact), test_hash(&b_over));
+        assert_eq!(
+            alloc::format!("{s_exact:?}"),
+            alloc::format!("Decimal {{ lexeme: \"{exact}\", kind: Decimal }}")
+        );
+        // Long f64 formatting spills cleanly to Owned.
+        let tiny = Decimal::from_f64(1e-25).expect("tiny");
+        assert!(matches!(tiny.0, DecimalRepr::Owned { .. }));
+        assert_eq!(tiny.kind(), DecimalKind::Decimal);
+        assert_eq!(tiny.to_f64().to_bits(), 1e-25_f64.to_bits());
+        assert_eq!(
+            Decimal::parse("1.5").expect("d"),
+            Decimal::from_f64(1.5).expect("f64")
+        );
     }
 }

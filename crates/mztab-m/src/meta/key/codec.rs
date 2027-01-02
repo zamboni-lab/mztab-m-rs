@@ -7,8 +7,9 @@ use core::str::FromStr;
 use super::MtdKey;
 use crate::meta::subkey::{
     AssayKey, ContactKey, CvKey, DatabaseKey, InstrumentKey, MsRunKey, ProtocolKey, SampleKey,
-    Segment, SoftwareKey, StudyVariableGroupKey, StudyVariableKey, fmt_elem, segment,
+    Segment, SoftwareKey, StudyVariableGroupKey, StudyVariableKey, SubKey, segment,
 };
+use crate::value::ascii::fmt_u32;
 use crate::vocab::VocabError;
 
 fn from_segments(first: Segment<'_>, rest: Option<Segment<'_>>) -> Option<MtdKey> {
@@ -107,46 +108,113 @@ impl FromStr for MtdKey {
     }
 }
 
+fn write_indexed<W: ?Sized, E>(
+    sink: &mut W,
+    prefix: &str,
+    id: u32,
+    write_str: fn(&mut W, &str) -> Result<(), E>,
+    write_u32: fn(&mut W, u32) -> Result<(), E>,
+) -> Result<(), E> {
+    write_str(sink, prefix)?;
+    write_str(sink, "[")?;
+    write_u32(sink, id)?;
+    write_str(sink, "]")
+}
+
+fn write_elem<W: ?Sized, E>(
+    sink: &mut W,
+    prefix: &str,
+    id: u32,
+    sub: impl SubKey,
+    write_str: fn(&mut W, &str) -> Result<(), E>,
+    write_u32: fn(&mut W, u32) -> Result<(), E>,
+) -> Result<(), E> {
+    write_indexed(sink, prefix, id, write_str, write_u32)?;
+    let (label, index) = sub.label_and_index();
+    if !label.is_empty() {
+        write_str(sink, "-")?;
+        write_str(sink, label)?;
+        if let Some(m) = index {
+            write_str(sink, "[")?;
+            write_u32(sink, m)?;
+            write_str(sink, "]")?;
+        }
+    }
+    Ok(())
+}
+
+/// Emits `key` as static strings and `u32` indices without going through
+/// `core::fmt::write`.
+pub(super) fn write_key<W: ?Sized, E>(
+    key: MtdKey,
+    sink: &mut W,
+    write_str: fn(&mut W, &str) -> Result<(), E>,
+    write_u32: fn(&mut W, u32) -> Result<(), E>,
+) -> Result<(), E> {
+    match key {
+        MtdKey::Version => write_str(sink, "mzTab-version"),
+        MtdKey::Id => write_str(sink, "mzTab-ID"),
+        MtdKey::Profile => write_str(sink, "mzTab-profile"),
+        MtdKey::Title => write_str(sink, "title"),
+        MtdKey::Description => write_str(sink, "description"),
+        MtdKey::QuantificationMethod => write_str(sink, "quantification_method"),
+        MtdKey::SmallMoleculeQuantificationUnit => {
+            write_str(sink, "small_molecule-quantification_unit")
+        }
+        MtdKey::SmallMoleculeFeatureQuantificationUnit => {
+            write_str(sink, "small_molecule_feature-quantification_unit")
+        }
+        MtdKey::SmallMoleculeIdentificationReliability => {
+            write_str(sink, "small_molecule-identification_reliability")
+        }
+        MtdKey::ColunitSmallMolecule => write_str(sink, "colunit-small_molecule"),
+        MtdKey::ColunitSmallMoleculeFeature => write_str(sink, "colunit-small_molecule_feature"),
+        MtdKey::ColunitSmallMoleculeEvidence => write_str(sink, "colunit-small_molecule_evidence"),
+        MtdKey::SampleProcessing(n) => {
+            write_indexed(sink, "sample_processing", n.get(), write_str, write_u32)
+        }
+        MtdKey::Publication(n) => write_indexed(sink, "publication", n.get(), write_str, write_u32),
+        MtdKey::Uri(n) => write_indexed(sink, "uri", n.get(), write_str, write_u32),
+        MtdKey::ExternalStudyUri(n) => {
+            write_indexed(sink, "external_study_uri", n.get(), write_str, write_u32)
+        }
+        MtdKey::Custom(n) => write_indexed(sink, "custom", n.get(), write_str, write_u32),
+        MtdKey::DerivatizationAgent(n) => {
+            write_indexed(sink, "derivatization_agent", n.get(), write_str, write_u32)
+        }
+        MtdKey::IdConfidenceMeasure(n) => {
+            write_indexed(sink, "id_confidence_measure", n.get(), write_str, write_u32)
+        }
+        MtdKey::Instrument(n, k) => {
+            write_elem(sink, "instrument", n.get(), k, write_str, write_u32)
+        }
+        MtdKey::Software(n, k) => write_elem(sink, "software", n.get(), k, write_str, write_u32),
+        MtdKey::Contact(n, k) => write_elem(sink, "contact", n.get(), k, write_str, write_u32),
+        MtdKey::Sample(n, k) => write_elem(sink, "sample", n.get(), k, write_str, write_u32),
+        MtdKey::MsRun(n, k) => write_elem(sink, "ms_run", n.get(), k, write_str, write_u32),
+        MtdKey::Assay(n, k) => write_elem(sink, "assay", n.get(), k, write_str, write_u32),
+        MtdKey::StudyVariable(n, k) => {
+            write_elem(sink, "study_variable", n.get(), k, write_str, write_u32)
+        }
+        MtdKey::StudyVariableGroup(n, k) => write_elem(
+            sink,
+            "study_variable_group",
+            n.get(),
+            k,
+            write_str,
+            write_u32,
+        ),
+        MtdKey::Protocol(n, k) => write_elem(sink, "protocol", n.get(), k, write_str, write_u32),
+        MtdKey::Cv(n, k) => write_elem(sink, "cv", n.get(), k, write_str, write_u32),
+        MtdKey::Database(n, k) => write_elem(sink, "database", n.get(), k, write_str, write_u32),
+    }
+}
+
 impl fmt::Display for MtdKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::Version => f.write_str("mzTab-version"),
-            Self::Id => f.write_str("mzTab-ID"),
-            Self::Profile => f.write_str("mzTab-profile"),
-            Self::Title => f.write_str("title"),
-            Self::Description => f.write_str("description"),
-            Self::QuantificationMethod => f.write_str("quantification_method"),
-            Self::SmallMoleculeQuantificationUnit => {
-                f.write_str("small_molecule-quantification_unit")
-            }
-            Self::SmallMoleculeFeatureQuantificationUnit => {
-                f.write_str("small_molecule_feature-quantification_unit")
-            }
-            Self::SmallMoleculeIdentificationReliability => {
-                f.write_str("small_molecule-identification_reliability")
-            }
-            Self::ColunitSmallMolecule => f.write_str("colunit-small_molecule"),
-            Self::ColunitSmallMoleculeFeature => f.write_str("colunit-small_molecule_feature"),
-            Self::ColunitSmallMoleculeEvidence => f.write_str("colunit-small_molecule_evidence"),
-            Self::SampleProcessing(n) => write!(f, "sample_processing[{}]", n.get()),
-            Self::Publication(n) => n.fmt(f),
-            Self::Uri(n) => write!(f, "uri[{}]", n.get()),
-            Self::ExternalStudyUri(n) => write!(f, "external_study_uri[{}]", n.get()),
-            Self::Custom(n) => write!(f, "custom[{}]", n.get()),
-            Self::DerivatizationAgent(n) => write!(f, "derivatization_agent[{}]", n.get()),
-            Self::IdConfidenceMeasure(n) => n.fmt(f),
-            Self::Instrument(n, k) => fmt_elem(f, n, k),
-            Self::Software(n, k) => fmt_elem(f, n, k),
-            Self::Contact(n, k) => fmt_elem(f, n, k),
-            Self::Sample(n, k) => fmt_elem(f, n, k),
-            Self::MsRun(n, k) => fmt_elem(f, n, k),
-            Self::Assay(n, k) => fmt_elem(f, n, k),
-            Self::StudyVariable(n, k) => fmt_elem(f, n, k),
-            Self::StudyVariableGroup(n, k) => fmt_elem(f, n, k),
-            Self::Protocol(n, k) => fmt_elem(f, n, k),
-            Self::Cv(n, k) => fmt_elem(f, n, k),
-            Self::Database(n, k) => fmt_elem(f, n, k),
-        }
+        write_key(*self, f, fmt::Formatter::write_str, |f, n| {
+            f.write_str(fmt_u32(n).as_str())
+        })
     }
 }
 

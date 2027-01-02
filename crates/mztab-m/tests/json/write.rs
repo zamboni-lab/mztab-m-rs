@@ -1274,3 +1274,29 @@ fn edge_whitespace_values_are_refused_in_json() {
         );
     }
 }
+
+#[test]
+fn writes_null_and_invalid_profile_u32_and_ambiguity_cells() {
+    let null_prof =
+        parse("MTD\tmzTab-version\t2.1.0-M\nMTD\tmzTab-ID\tX\nMTD\tmzTab-profile\tnull\n").mztab;
+    assert!(
+        json::to_string(&null_prof)
+            .expect("writable")
+            .contains("\"mzTab-profile\":\"null\"")
+    );
+    let bad_prof =
+        parse("MTD\tmzTab-version\t2.1.0-M\nMTD\tmzTab-ID\tX\nMTD\tmzTab-profile\tbogus\n").mztab;
+    assert!(
+        json::to_string(&bad_prof)
+            .expect("writable")
+            .contains("\"mzTab-profile\":\"bogus\"")
+    );
+    let bad_cells = parse(
+        "SMH\tSML_ID\nSML\tnull\n\
+         SFH\tSMF_ID\tSME_ID_REFS\tSME_ID_REF_ambiguity_code\nSMF\t1\t1|2\tbogus\n",
+    )
+    .mztab;
+    let js = json::to_string(&bad_cells).expect("writable");
+    assert!(js.contains("\"sml_id\":null"), "{js}");
+    assert!(js.contains("\"bogus\""), "{js}");
+}

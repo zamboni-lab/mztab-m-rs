@@ -57,14 +57,14 @@ impl RowScratch {
     }
 }
 
-pub(super) fn fill_table_row<'a>(
+pub(super) fn fill_table_row<'a, B: RowBuilder<'a>>(
     layout: &RowLayout<'_>,
     row_node: &Value<'a>,
     table_at: &Path,
     row_idx: u32,
     cx: &mut ReadCx,
     scratch: &mut RowScratch,
-    builder: &mut dyn RowBuilder<'a>,
+    builder: &mut B,
 ) -> bool {
     let Value::Object(members) = row_node else {
         cx.report_lazy(
@@ -250,23 +250,32 @@ fn find_opt<'n, 'a>(
     None
 }
 
-fn fill_row_cells<'r, 'a>(
+fn fill_row_cells<'r, 'a, B: RowBuilder<'a>>(
     kinds: &[ColKind<'_>],
     members: &'r [(Cow<'a, str>, Value<'a>)],
     opts: &'r [Value<'a>],
     table_at: &'r Path,
     row_idx: u32,
     scratch: &'r mut RowScratch,
-    builder: &'r mut dyn RowBuilder<'a>,
+    builder: &'r mut B,
 ) -> Option<LazyPath<'r>> {
     let last_col = kinds.len().saturating_sub(1);
+    let arrays: [Option<&'r [Value<'a>]>; MAX_ARRAYS] = core::array::from_fn(|idx| {
+        scratch
+            .arrays
+            .get(idx)
+            .copied()
+            .flatten()
+            .and_then(|m_idx| members.get(m_idx))
+            .and_then(|(_, v)| v.as_array())
+    });
     let mut fill = RowFillCtx {
         table_at,
         row_idx,
         members,
         opts,
         stable: &scratch.stable,
-        arrays: &scratch.arrays,
+        arrays,
         opt_entries: &scratch.opt_entries,
         findings: &mut scratch.row_findings,
         builder,
@@ -279,16 +288,16 @@ fn fill_row_cells<'r, 'a>(
     None
 }
 
-struct RowFillCtx<'r, 'a> {
+struct RowFillCtx<'r, 'a, B: RowBuilder<'a>> {
     table_at: &'r Path,
     row_idx: u32,
     members: &'r [(Cow<'a, str>, Value<'a>)],
     opts: &'r [Value<'a>],
     stable: &'r [Option<usize>; MAX_STABLE],
-    arrays: &'r [Option<usize>; MAX_ARRAYS],
+    arrays: [Option<&'r [Value<'a>]>; MAX_ARRAYS],
     opt_entries: &'r [usize],
     findings: &'r mut Vec<Finding>,
-    builder: &'r mut dyn RowBuilder<'a>,
+    builder: &'r mut B,
 }
 
 fn fail_at<T>(
@@ -305,10 +314,10 @@ fn fail_at<T>(
     }
 }
 
-fn fill_one_cell<'r>(
+fn fill_one_cell<'r, 'a, B: RowBuilder<'a>>(
     col: &ColKind<'_>,
     is_last: bool,
-    ctx: &mut RowFillCtx<'r, '_>,
+    ctx: &mut RowFillCtx<'r, 'a, B>,
 ) -> Option<LazyPath<'r>> {
     match col {
         ColKind::Stable(stable_idx, json_key) => {
@@ -335,8 +344,7 @@ fn fill_one_cell<'r>(
                 .get(*array_idx)
                 .copied()
                 .flatten()
-                .and_then(|idx| ctx.members.get(idx))
-                .and_then(|(_, v)| v.as_array().and_then(|slice| slice.get(*pos)));
+                .and_then(|slice| slice.get(*pos));
             let cell_at = LazyPath::RowIndex(ctx.table_at, ctx.row_idx, json_key, u32_of(*pos));
             fail_at(
                 cell_decimal(item, is_last, cell_at, ctx.findings),
@@ -354,8 +362,7 @@ fn fill_one_cell<'r>(
                 .get(*array_idx)
                 .copied()
                 .flatten()
-                .and_then(|idx| ctx.members.get(idx))
-                .and_then(|(_, v)| v.as_array().and_then(|slice| slice.get(*pos)));
+                .and_then(|slice| slice.get(*pos));
             let cell_at = LazyPath::RowIndex(ctx.table_at, ctx.row_idx, json_key, u32_of(*pos));
             fail_at(
                 cell_raw_text(item, is_last, cell_at, ctx.findings),
@@ -450,7 +457,7 @@ fn validate_opt_field(
                 let ident_at = LazyPath::RowOptField(table_at, row_idx, opt_idx, "identifier");
                 match opt.get("identifier") {
                     Some(Value::String(s)) => {
-                        if s.contains(['\t', '\n', '\r']) {
+                        if crate::value::ascii::find_control(s).is_some() {
                             cx.report_lazy(Code::JsonText, ident_at, Detail::None);
                         } else if seen_idents.iter().any(|&i| {
                             opts.get(i)

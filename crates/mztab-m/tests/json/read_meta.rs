@@ -1245,10 +1245,15 @@ fn json_bom_zero_exponent_and_write_latch_edges() {
     let small = parse(concat!(
         "MTD\tmzTab-version\t2.1.0-M\n",
         "MTD\tquantification_method\t[MS, MS:1, q, ]\n",
+        "MTD\tcustom[1]\t[, , u, v]\n",
+        "MTD\tcustom[2]\t[, , u2, v2]\n",
         "MTD\tassay[1]\ta\n",
         "MTD\tassay[1]-ms_run_ref\tms_run[1]\n",
+        "MTD\tassay[1]-parameters\t[, , outer, [MS, MS:1, inner, ]]|[, , p2, v2]\n",
+        "MTD\tassay[2]\tb\n",
         "SMH\tSML_ID\topt_global_note\n",
         "SML\t1\tv\n",
+        "SML\t2\tw\n",
         "SEH\tSME_ID\tspectra_ref\n",
         "SME\t1\tms_run[1]:scan=1\n",
     ))
@@ -1265,6 +1270,7 @@ fn json_bom_zero_exponent_and_write_latch_edges() {
 #[test]
 fn nested_lexer_errors_and_owned_meta_strings() {
     let syntax_cases = [
+        r#"{"metadata":"#,
         r#"{"metadata":{ 1:2}}"#,
         r#"{"metadata":{"a" 1}}"#,
         r#"{"metadata":{"a":1 "b":2}}"#,
@@ -1280,7 +1286,7 @@ fn nested_lexer_errors_and_owned_meta_strings() {
         );
     }
     assert_eq!(
-        codes(&json::parse(r#"{"extra":{"k":[]}}"#).findings),
+        codes(&json::parse(r#"{"extra":{"k":[false]}}"#).findings),
         [Code::JsonUnknownKey],
         "skip builder object member"
     );
@@ -1367,5 +1373,13 @@ fn publication_item_objects_with_unwritable_tsv_chars_emit_json_text_and_stay_wr
     assert!(
         mztab_m::to_string(&mid_cr.mztab).is_ok(),
         "non-last CR stays TSV-writable"
+    );
+
+    let str_bad = json::parse(
+        r#"{"metadata":{"publication":[{"id":1,"publication_items":["doi:1|2","bad\t|item"]}]}}"#,
+    );
+    assert!(
+        str_bad.findings.iter().any(|f| f.code == Code::JsonText),
+        "string publication items with pipe and tab emit JsonText"
     );
 }

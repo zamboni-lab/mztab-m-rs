@@ -1,7 +1,6 @@
 //! CV declaration, term-level checks, and declared CV version checks.
 
 use alloc::borrow::Cow;
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::ToString as _;
 use alloc::vec::Vec;
 
@@ -40,19 +39,22 @@ pub(super) fn declarations(
         .iter()
         .filter_map(|(id, cv)| Some((id, cv.label.as_ref()?.value()?.as_str())))
         .collect();
-    let mut labels = BTreeSet::new();
-    let param_labels = uses.iter().filter_map(|u| match u.param.as_ref() {
+    let mut labels: Vec<&str> = Vec::with_capacity(declared.len().saturating_add(2));
+    let param_labels = uses.iter().filter_map(|u| match u.param.as_param() {
         Param::Cv { label, .. } => Some((label.as_str(), u.site)),
         Param::User { .. } => None,
     });
     let col_labels = columns.iter().map(|c| (cv::prefix(c.accession), c.site));
     for (cv_label, site) in param_labels.chain(col_labels) {
-        if labels.insert(cv_label) && !declared.iter().any(|(_, l)| *l == cv_label) {
-            report.add(Code::CvUndeclared, site, label(cv_label));
+        if !labels.contains(&cv_label) {
+            labels.push(cv_label);
+            if !declared.iter().any(|(_, l)| *l == cv_label) {
+                report.add(Code::CvUndeclared, site, label(cv_label));
+            }
         }
     }
     for (id, cv_label) in declared {
-        if !labels.contains(cv_label) {
+        if !labels.contains(&cv_label) {
             report.add(
                 Code::CvUnused,
                 Site::Value(MtdKey::Cv(id, CvKey::Label)),
@@ -69,16 +71,21 @@ pub(super) fn term_checks<'a, 't>(
     (name, value): (Option<&str>, Option<&str>),
     site: Site,
     terms: &'t dyn TermLookup,
-    cache: &mut BTreeMap<&'a str, Option<Term<'t>>>,
+    cache: &mut Vec<(&'a str, Option<Term<'t>>)>,
     report: &mut Report<'_, '_>,
 ) {
     if !terms.covers(cv::prefix(accession)) {
         return;
     }
-    let Some(found) = *cache
-        .entry(accession)
-        .or_insert_with(|| terms.term(accession))
-    else {
+    let found = match cache.binary_search_by_key(&accession, |&(acc, _)| acc) {
+        Ok(idx) => cache.get(idx).and_then(|&(_, t)| t),
+        Err(at) => {
+            let found = terms.term(accession);
+            cache.insert(at, (accession, found));
+            found
+        }
+    };
+    let Some(found) = found else {
         report.add(Code::UnknownTerm, site, term(accession, None, None));
         return;
     };

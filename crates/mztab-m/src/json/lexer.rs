@@ -1,4 +1,4 @@
-//! RFC 8259 JSON parser, zero-alloc skipping scanner, and number-lexeme scanner.
+//! JSON lexer, skipping scanner, and number-lexeme scanner.
 
 use alloc::borrow::Cow;
 use alloc::collections::BTreeSet;
@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use super::schema::TABLE_JSON_KEYS;
 use super::value::{ParsePool, SyntaxError, Value};
+use crate::value::ascii::is_json_escape;
 
 /// Nesting deeper than this is refused (the parser recurses).
 const MAX_DEPTH: usize = 128;
@@ -461,8 +462,10 @@ impl<'a> Parser<'a> {
     }
 
     fn space(&mut self) {
-        let rest = self.text.get(self.at..).unwrap_or_default();
-        self.at = self.offset(rest.trim_start_matches([' ', '\t', '\n', '\r']));
+        let bytes = self.text.as_bytes();
+        while matches!(bytes.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
     }
 
     fn eat(&mut self, byte: u8) -> bool {
@@ -573,9 +576,7 @@ impl<'a> Parser<'a> {
         self.at += 1;
         let start = self.at;
         let bytes = self.text.as_bytes().get(start..).unwrap_or_default();
-        let stop = bytes
-            .iter()
-            .position(|&b| b == b'"' || b == b'\\' || b < 0x20);
+        let stop = bytes.iter().position(|&b| is_json_escape(b));
         let Some(pos) = stop else {
             return Err(SyntaxError {
                 at: self.text.len(),

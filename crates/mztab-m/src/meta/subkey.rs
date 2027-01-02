@@ -1,6 +1,5 @@
 //! Sub-key enums for indexed metadata elements (`instrument[n]-*`, `assay[n]-*`, etc.).
 
-use core::fmt;
 use core::num::NonZeroU32;
 
 use crate::id::{Ix, parse_index};
@@ -21,17 +20,9 @@ pub(super) fn segment(text: &str) -> Option<Segment<'_>> {
 }
 
 pub(super) trait SubKey: Copy {
-    /// Writes `-label` or `-label[m]`, or nothing for the bare element.
-    fn fmt_suffix(self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
-}
-
-pub(super) fn fmt_elem(
-    f: &mut fmt::Formatter<'_>,
-    id: impl fmt::Display,
-    k: impl SubKey,
-) -> fmt::Result {
-    id.fmt(f)?;
-    k.fmt_suffix(f)
+    /// Returns `(suffix_label, optional_index)` where `suffix_label` is `""`
+    /// for the bare element.
+    fn label_and_index(self) -> (&'static str, Option<u32>);
 }
 
 /// How a sub-key's variant is written: a label, and whether it takes `[m]`.
@@ -58,9 +49,9 @@ macro_rules! sub_keys {
         }
 
         impl SubKey for $name {
-            fn fmt_suffix(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            fn label_and_index(self) -> (&'static str, Option<u32>) {
                 match self {
-                    $( sub_keys!(@pat m, $variant $(($ix))?) => sub_keys!(@fmt f, m, $label $(, $ix)?), )+
+                    $( sub_keys!(@pat m, $variant $(($ix))?) => sub_keys!(@parts m, $label $(, $ix)?), )+
                 }
             }
         }
@@ -83,11 +74,8 @@ macro_rules! sub_keys {
     };
     (@pat $m:ident, $variant:ident) => { Self::$variant };
     (@pat $m:ident, $variant:ident($ix:ident)) => { Self::$variant($m) };
-    (@fmt $f:ident, $m:ident, "") => { Ok(()) };
-    (@fmt $f:ident, $m:ident, $label:literal) => { $f.write_str(concat!("-", $label)) };
-    (@fmt $f:ident, $m:ident, $label:literal, $ix:ident) => {
-        write!($f, concat!("-", $label, "[{}]"), $m.get())
-    };
+    (@parts $m:ident, $label:literal) => { ($label, None) };
+    (@parts $m:ident, $label:literal, $ix:ident) => { ($label, Some($m.get())) };
 }
 
 sub_keys! {

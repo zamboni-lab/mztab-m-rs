@@ -1,10 +1,10 @@
 //! Optional `opt_{identifier}_{name}` column header types and grammar.
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use core::fmt;
 
 use crate::id::{AssayId, MsRunId, StudyVariableId};
+use crate::value::flex::FlexStr;
 
 /// What an `opt_` column refers to: `opt_{identifier}_…`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -64,7 +64,7 @@ impl core::error::Error for OptNameError {}
 /// [`crate::Text`], literal `"null"` is valid (e.g. `opt_global_null`, SPEC
 /// `adding-optional-columns`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OptName<'a>(Cow<'a, str>);
+pub struct OptName<'a>(FlexStr<'a>);
 
 fn check_opt_name(text: &str) -> Result<(), OptNameError> {
     if text.is_empty() {
@@ -88,7 +88,7 @@ impl<'a> OptName<'a> {
     /// outside `[A-Za-z0-9_\-\[\]:]`.
     pub fn new(text: &'a str) -> Result<Self, OptNameError> {
         check_opt_name(text)?;
-        Ok(Self(Cow::Borrowed(text)))
+        Ok(Self(FlexStr::from_borrowed(text)))
     }
 
     /// Validates an owned `opt_` column name suffix.
@@ -98,27 +98,23 @@ impl<'a> OptName<'a> {
     /// As [`OptName::new`].
     pub fn owned(text: String) -> Result<OptName<'static>, OptNameError> {
         check_opt_name(&text)?;
-        Ok(OptName(Cow::Owned(text)))
+        Ok(OptName(FlexStr::from_string(text)))
     }
 
     /// The column name suffix.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
-    pub(crate) fn into_cow(self) -> Cow<'a, str> {
-        self.0
-    }
-
-    pub(crate) const fn from_cow_unchecked(text: Cow<'a, str>) -> Self {
-        Self(text)
+    pub(crate) fn into_static(self) -> OptName<'static> {
+        OptName(self.0.into_static())
     }
 }
 
 impl fmt::Display for OptName<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 

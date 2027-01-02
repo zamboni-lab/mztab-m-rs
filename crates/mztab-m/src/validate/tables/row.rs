@@ -1,6 +1,5 @@
 //! Shared row-checking helpers and header column-position caches.
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::diag::code::Code;
@@ -174,24 +173,64 @@ impl Rows<'_, '_, '_> {
     }
 }
 
-/// Duplicate row ids.
+/// Cache-local sorted unique set backed by a contiguous `Vec`.
+pub(super) struct SortedSet<T>(Vec<T>);
+
+impl<T> Default for SortedSet<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Ord> FromIterator<T> for SortedSet<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut items: Vec<T> = iter.into_iter().collect();
+        items.sort_unstable();
+        items.dedup();
+        Self(items)
+    }
+}
+
+impl<T: Ord> SortedSet<T> {
+    pub(super) fn contains(&self, value: &T) -> bool {
+        self.0.binary_search(value).is_ok()
+    }
+}
+
+/// Duplicate row ids, reported in ascending source row order.
 pub(super) fn duplicates<'c, I: Ord + Copy + core::fmt::Display + 'c>(
     report: &mut Report<'_, '_>,
     section: TableSection,
     column: usize,
     ids: impl Iterator<Item = &'c Cell<'c, I>>,
 ) {
-    let mut seen = BTreeSet::new();
-    for (row, cell) in ids.enumerate() {
-        if let Some(&id) = cell.value()
-            && !seen.insert(id)
-        {
-            report.add(
-                Code::DuplicateRowId,
-                Site::Cell(section, row, column),
-                label(id),
-            );
-        }
+    let mut entries: Vec<(I, usize)> = ids
+        .enumerate()
+        .filter_map(|(row, cell)| cell.value().copied().map(|id| (id, row)))
+        .collect();
+    if entries.len() < 2 {
+        return;
+    }
+    // Stable sort keeps equal ids in ascending source row order so the first
+    // occurrence of each id precedes every duplicate.
+    entries.sort_by_key(|&(id, _)| id);
+    let mut dup_rows: Vec<(usize, I)> = entries
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [(prev_id, _), (curr_id, row)] if prev_id == curr_id => Some((*row, *curr_id)),
+            _ => None,
+        })
+        .collect();
+    if dup_rows.is_empty() {
+        return;
+    }
+    dup_rows.sort_unstable_by_key(|&(row, _)| row);
+    for (row, id) in dup_rows {
+        report.add(
+            Code::DuplicateRowId,
+            Site::Cell(section, row, column),
+            label(id),
+        );
     }
 }
 
@@ -207,4 +246,30 @@ pub(super) fn refs<'a, I: Copy + 'a>(
 
 fn bad_decimal(cell: &Cell<'_, Decimal<'_>>) -> bool {
     cell.invalid().is_some() || cell.value().is_some_and(|d| !d.kind().is_conforming())
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::{String, ToString as _};
+    use alloc::vec::Vec;
+
+    use crate::diag::code::Code;
+
+    #[test]
+    fn duplicate_row_ids_report_in_source_order_past_two_rows() {
+        let doc = "MTD\tmzTab-version\t2.1.0-M\nMTD\tmzTab-ID\tDUP\nMTD\tmzTab-profile\tM+S\n\
+                   SMH\tSML_ID\nSML\t1\nSML\t2\nSML\t1\nSML\t2\n";
+        let findings = crate::validate::structure(
+            &crate::parse(doc).mztab,
+            &crate::validate::Config::default(),
+        );
+        let dup_locs: Vec<String> = findings
+            .iter()
+            .filter(|f| f.code == Code::DuplicateRowId)
+            .map(|f| f.location.to_string())
+            .collect();
+        assert_eq!(dup_locs.len(), 2);
+        assert!(dup_locs.first().is_some_and(|s| s.starts_with("line 7,")));
+        assert!(dup_locs.get(1).is_some_and(|s| s.starts_with("line 8,")));
+    }
 }

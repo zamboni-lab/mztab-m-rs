@@ -89,8 +89,8 @@ tiers:
    - `value` (`cell`, `text`, `decimal`): `Cell<T>`, `Raw`, `Text`, `Decimal`,
      and lexical errors.
    - `param` (`text`, `parse`): `Param`, `ExtendedParam` (a parameter whose
-     value may be one parameter), `ParamText`, `Accession`, and located
-     parameter parser.
+     value may be one parameter), `ParamText` (`FlexStr`-backed, 24 B inline
+     SSO), `Accession`, and located parameter parser.
    - `vocab` (`version`, `profile`, `section`, `field`): Closed vocabularies
      (`Version`, `RuleSet`, `Profile`, `Section`, internal `TableSection`,
      `AmbiguityCode`, `Datatype`, `PublicationItem`).

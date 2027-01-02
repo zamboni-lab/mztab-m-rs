@@ -8,7 +8,7 @@ const MAX_EXPONENT_EXPANSION: i64 = 1000;
 
 /// Extracts an integer string from an already-expanded decimal lexeme (`1.0` -> `1`, `-0` -> `0`).
 pub(super) fn plain_int_of(expanded: &str) -> Option<String> {
-    if expanded.contains(['e', 'E']) {
+    if expanded.bytes().any(|b| matches!(b, b'e' | b'E')) {
         return None;
     }
     let int = if let Some((int, frac)) = expanded.split_once('.') {
@@ -34,7 +34,10 @@ pub(super) fn plain_int(lexeme: &str) -> Option<String> {
 
 /// Parses a JSON number as a positive `NonZeroU32` (accepting `1.0`, `1e1`, `1.50e1`).
 pub(super) fn parse_positive_int(lexeme: &str) -> Option<NonZeroU32> {
-    if !lexeme.contains(['.', 'e', 'E', '-']) {
+    if !lexeme
+        .bytes()
+        .any(|b| matches!(b, b'.' | b'e' | b'E' | b'-'))
+    {
         return lexeme.parse::<u32>().ok().and_then(NonZeroU32::new);
     }
     let int = plain_int(lexeme)?;

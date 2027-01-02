@@ -1,12 +1,11 @@
 //! Stateful line typer: turns decoded lines into [`Event`]s with section-order
 //! and verbatim-source checks.
 
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::event::Event;
-use super::metadata::{cells, metadata};
+use super::metadata::{SeenKeys, cells, metadata};
 use crate::diag::code::Code;
 use crate::diag::finding::{Detail, Finding};
 use crate::diag::location::Location;
@@ -33,7 +32,7 @@ pub(super) struct Typer {
     number: u32,
     current: Option<Section>,
     furthest: Option<Section>,
-    seen_keys: BTreeSet<MtdKey>,
+    seen_keys: SeenKeys,
     /// Whether an `MTD` line has been read.
     in_metadata: bool,
     sml: Option<RowSlots<SmlColumn>>,
@@ -42,43 +41,75 @@ pub(super) struct Typer {
     findings: Vec<Finding>,
 }
 
+fn emit_bom<'a>(sink: &mut dyn FnMut(Event<'a>)) {
+    sink(Event::Bom);
+    sink(Event::Finding(Finding::new(
+        Code::Bom,
+        Location::text(1, 1),
+        Detail::None,
+    )));
+}
+
 impl Typer {
-    /// Types one line, given without its line break.
-    pub(super) fn line<'a>(
+    const fn next_line(&mut self, ending: LineEnding) -> LineInfo {
+        self.number = self.number.saturating_add(1);
+        LineInfo {
+            number: self.number,
+            ending,
+        }
+    }
+
+    fn emit_typed<'a>(&mut self, text: &'a str, info: LineInfo, sink: &mut dyn FnMut(Event<'a>)) {
+        let (event, placed) = self.typed(text, info);
+        let verbatim = self.verbatim(&event, placed, text);
+        sink(event);
+        if let Some(verbatim) = verbatim {
+            sink(Event::Verbatim(verbatim));
+        }
+    }
+
+    fn drain_findings<'a>(&mut self, sink: &mut dyn FnMut(Event<'a>)) {
+        for finding in self.findings.drain(..) {
+            sink(Event::Finding(finding));
+        }
+    }
+
+    /// Types one validated UTF-8 line, given without its line break.
+    fn line_str<'a>(&mut self, text: &'a str, ending: LineEnding, sink: &mut dyn FnMut(Event<'a>)) {
+        let info = self.next_line(ending);
+        let text = if info.number == 1
+            && let Some(rest) = text.strip_prefix('\u{feff}')
+        {
+            emit_bom(sink);
+            rest
+        } else {
+            text
+        };
+        self.emit_typed(text, info, sink);
+        self.drain_findings(sink);
+    }
+
+    /// Types one raw byte line, given without its line break.
+    pub(super) fn line_bytes<'a>(
         &mut self,
         bytes: &'a [u8],
         ending: LineEnding,
         sink: &mut dyn FnMut(Event<'a>),
     ) {
-        self.number = self.number.saturating_add(1);
-        let info = LineInfo {
-            number: self.number,
-            ending,
+        let info = self.next_line(ending);
+        let bytes = if info.number == 1
+            && let Some(rest) = bytes.strip_prefix(BOM)
+        {
+            emit_bom(sink);
+            rest
+        } else {
+            bytes
         };
-        let mut bytes = bytes;
-        if let Some(rest) = bytes.strip_prefix(BOM).filter(|_| self.number == 1) {
-            bytes = rest;
-            sink(Event::Bom);
-            sink(Event::Finding(Finding::new(
-                Code::Bom,
-                Location::text(1, 1),
-                Detail::None,
-            )));
-        }
         match core::str::from_utf8(bytes) {
-            Ok(text) => {
-                let (event, placed) = self.typed(text, info);
-                let verbatim = self.verbatim(&event, placed, text);
-                sink(event);
-                if let Some(verbatim) = verbatim {
-                    sink(Event::Verbatim(verbatim));
-                }
-            }
+            Ok(text) => self.emit_typed(text, info, sink),
             Err(error) => self.push_invalid_utf8(bytes, error.valid_up_to(), info, sink),
         }
-        for finding in self.findings.drain(..) {
-            sink(Event::Finding(finding));
-        }
+        self.drain_findings(sink);
     }
 
     fn push_invalid_utf8<'a>(
@@ -305,4 +336,25 @@ pub(super) fn strip_ending(line: &[u8], terminated: bool) -> (&[u8], LineEnding)
     let line = line.strip_suffix(b"\n").unwrap_or(line);
     line.strip_suffix(b"\r")
         .map_or((line, LineEnding::Lf), |text| (text, LineEnding::CrLf))
+}
+
+/// Feeds every line of validated UTF-8 `input` into `typer`.
+pub(super) fn feed_str_lines<'a>(
+    typer: &mut Typer,
+    input: &'a str,
+    sink: &mut dyn FnMut(Event<'a>),
+) {
+    for piece in input.split_inclusive('\n') {
+        let (text, ending) =
+            piece
+                .strip_suffix('\n')
+                .map_or((piece, LineEnding::None), |without_lf| {
+                    without_lf
+                        .strip_suffix('\r')
+                        .map_or((without_lf, LineEnding::Lf), |without_crlf| {
+                            (without_crlf, LineEnding::CrLf)
+                        })
+                });
+        typer.line_str(text, ending, sink);
+    }
 }

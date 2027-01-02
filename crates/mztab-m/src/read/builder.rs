@@ -127,7 +127,13 @@ impl<'a> FromIterator<Event<'a>> for Parsed<'a> {
 /// Never fails: problems are reported in [`Parsed::findings`].
 #[must_use]
 pub fn parse(input: &str) -> Parsed<'_> {
-    parse_bytes(input.as_bytes())
+    let mut typer = Typer::default();
+    let mut builder = Builder::default();
+    super::typer::feed_str_lines(&mut typer, input, &mut |event| builder.event(event));
+    Parsed {
+        mztab: builder.mztab,
+        findings: builder.findings,
+    }
 }
 
 /// Reads a whole document from bytes, which should be UTF-8.
@@ -146,11 +152,14 @@ pub fn parse(input: &str) -> Parsed<'_> {
 /// ```
 #[must_use]
 pub fn parse_bytes(input: &[u8]) -> Parsed<'_> {
+    if let Ok(text) = core::str::from_utf8(input) {
+        return parse(text);
+    }
     let mut typer = Typer::default();
     let mut builder = Builder::default();
     for line in input.split_inclusive(|&b| b == b'\n') {
         let (text, ending) = strip_ending(line, line.ends_with(b"\n"));
-        typer.line(text, ending, &mut |event| builder.event(event));
+        typer.line_bytes(text, ending, &mut |event| builder.event(event));
     }
     Parsed {
         mztab: builder.mztab,

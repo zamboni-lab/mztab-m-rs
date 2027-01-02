@@ -5,6 +5,8 @@ use alloc::string::String;
 use core::fmt;
 
 use super::NULL;
+use super::ascii::find_control;
+use super::flex::FlexStr;
 
 /// Text exactly as it appeared in the input, kept when it could not be typed.
 ///
@@ -116,12 +118,6 @@ impl TextError {
     }
 }
 
-/// The byte offset of the first tab, carriage return or line feed in `text`.
-pub(crate) fn find_control(text: &str) -> Option<usize> {
-    text.bytes()
-        .position(|b| matches!(b, b'\t' | b'\r' | b'\n'))
-}
-
 /// A string that can be written as one mzTab cell and read back unchanged.
 ///
 /// A `Text` is non-empty, is not the `null` literal, and contains no tab,
@@ -143,7 +139,7 @@ pub(crate) fn find_control(text: &str) -> Option<usize> {
 /// # Ok::<(), mztab_m::TextError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Text<'a>(Cow<'a, str>);
+pub struct Text<'a>(FlexStr<'a>);
 
 impl<'a> Text<'a> {
     /// Validates borrowed text.
@@ -154,7 +150,7 @@ impl<'a> Text<'a> {
     /// tab or line break.
     pub fn new(text: &'a str) -> Result<Self, TextError> {
         check_text(text)?;
-        Ok(Self(Cow::Borrowed(text)))
+        Ok(Self(FlexStr::from_borrowed(text)))
     }
 
     /// Validates owned text.
@@ -172,22 +168,17 @@ impl<'a> Text<'a> {
     /// ```
     pub fn owned(text: String) -> Result<Text<'static>, TextError> {
         check_text(&text)?;
-        Ok(Text(Cow::Owned(text)))
+        Ok(Text(FlexStr::from_string(text)))
     }
 
     /// The text.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
-    pub(crate) fn into_cow(self) -> Cow<'a, str> {
-        self.0
-    }
-
-    /// Wraps text already known to be valid (it came from a `Text`).
-    pub(crate) const fn from_cow_unchecked(text: Cow<'a, str>) -> Self {
-        Self(text)
+    pub(crate) fn into_static(self) -> Text<'static> {
+        Text(self.0.into_static())
     }
 }
 
@@ -207,7 +198,7 @@ fn check_text(text: &str) -> Result<(), TextError> {
 
 impl fmt::Display for Text<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 
@@ -218,7 +209,7 @@ impl fmt::Display for Text<'_> {
 /// Unlike [`Text`], the literal `"null"` is valid because the enclosing field's
 /// prefix prevents the whole cell from ever reading back as `null`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PartText<'a>(Cow<'a, str>);
+pub struct PartText<'a>(FlexStr<'a>);
 
 impl<'a> PartText<'a> {
     /// Validates borrowed part text.
@@ -228,7 +219,7 @@ impl<'a> PartText<'a> {
     /// Returns [`TextError::Empty`] or [`TextError::ControlChar`].
     pub fn new(text: &'a str) -> Result<Self, TextError> {
         check_part(text)?;
-        Ok(Self(Cow::Borrowed(text)))
+        Ok(Self(FlexStr::from_borrowed(text)))
     }
 
     /// Validates owned part text.
@@ -238,27 +229,23 @@ impl<'a> PartText<'a> {
     /// As [`PartText::new`].
     pub fn owned(text: String) -> Result<PartText<'static>, TextError> {
         check_part(&text)?;
-        Ok(PartText(Cow::Owned(text)))
+        Ok(PartText(FlexStr::from_string(text)))
     }
 
     /// The text.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
-    pub(crate) fn into_cow(self) -> Cow<'a, str> {
-        self.0
-    }
-
-    pub(crate) const fn from_cow_unchecked(text: Cow<'a, str>) -> Self {
-        Self(text)
+    pub(crate) fn into_static(self) -> PartText<'static> {
+        PartText(self.0.into_static())
     }
 }
 
 impl fmt::Display for PartText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 

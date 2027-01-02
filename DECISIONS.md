@@ -1006,10 +1006,10 @@ place in `validate/` to change if you decide otherwise.
   forms where `"null"` is a legal column suffix rather than a cell-level null
   token.
 - **Choice:** `OptColumn::name` uses a dedicated `OptName<'a>` validated type
-  rather than `Text<'a>`. `OptName` requires a non-empty string restricted to
-  `[A-Za-z0-9_\-\[\]:]` and permits literal `"null"`, while rejecting invalid
-  suffix characters (causing TSV/JSON readers to fall back to `Column::Unknown`
-  and report `MZT-T004`).
+  (backed by `FlexStr<'a>`, 24 B inline SSO) rather than `Text<'a>`. `OptName`
+  requires a non-empty string restricted to `[A-Za-z0-9_\-\[\]:]` and permits
+  literal `"null"`, while rejecting invalid suffix characters (causing TSV/JSON
+  readers to fall back to `Column::Unknown` and report `MZT-T004`).
 - **Corpus check:** zero corpus files contain `opt_` columns outside
   `[A-Za-z0-9_\-\[\]:]`.
 

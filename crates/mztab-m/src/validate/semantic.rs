@@ -5,7 +5,7 @@ mod rules;
 mod terms;
 mod uses;
 
-use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use super::report::Report;
 use crate::cv::{Term, TermLookup};
@@ -17,14 +17,14 @@ pub(super) fn check(mztab: &MzTab<'_>, terms: &dyn TermLookup, report: &mut Repo
     let uses = uses::collect(mztab);
     let columns = uses::column_terms(mztab);
     terms::declarations(mztab, &uses, &columns, report);
-    let mut cache: BTreeMap<&str, Option<Term<'_>>> = BTreeMap::new();
+    let mut cache: Vec<(&str, Option<Term<'_>>)> = Vec::new();
     for u in &uses {
         if let Param::Cv {
             accession,
             name,
             value,
             ..
-        } = u.param.as_ref()
+        } = u.param.as_param()
         {
             if accession.prefix().is_none() {
                 report.add(

@@ -164,7 +164,11 @@ pub(in crate::validate) fn native_id_ok(
     let keys = if accession == "MS:1000776" && file_format == Some("MS:1002441") {
         ANDI_MS_KEYS
     } else {
-        NATIVE_IDS.iter().find(|(a, _)| *a == accession)?.1
+        NATIVE_IDS
+            .binary_search_by_key(&accession, |&(a, _)| a)
+            .ok()
+            .and_then(|idx| NATIVE_IDS.get(idx))
+            .map(|&(_, keys)| keys)?
     };
     let mut parts = reference.split(' ');
     let matched = keys.iter().all(|(key, kind)| {
@@ -188,7 +192,16 @@ mod tests {
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
 
-    use super::{is_adduct, native_id_ok};
+    use super::{NATIVE_IDS, is_adduct, native_id_ok};
+
+    #[test]
+    fn native_ids_table_is_strictly_sorted() {
+        assert!(
+            NATIVE_IDS
+                .windows(2)
+                .all(|pair| matches!(pair, [(left, _), (right, _)] if left < right))
+        );
+    }
 
     #[test]
     fn adducts() {

@@ -1,9 +1,8 @@
 //! Small molecule feature (`SMF`) row validation.
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use super::row::{Positions, Rows, StableCols, duplicates, refs};
+use super::row::{Positions, Rows, SortedSet, StableCols, duplicates, refs};
 use crate::diag::code::Code;
 use crate::diag::finding::Detail;
 use crate::diag::severity::Severity;
@@ -24,7 +23,7 @@ const fn smf_col(c: SmfColumn) -> usize {
 struct SmfCtx {
     cols: SmfCols,
     positions: Positions,
-    sme_ids: BTreeSet<SmeId>,
+    sme_ids: SortedSet<SmeId>,
     has_sme: bool,
     check_dangling: bool,
     rules: RuleSet,
