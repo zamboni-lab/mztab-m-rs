@@ -155,40 +155,59 @@ fn list_to_opt(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Slot<S> {
+    Stable(S),
+    Number(usize),
+    Opt(usize),
+    Unknown(usize),
+}
+
 fn extract_table<S: Copy + fmt::Display, R>(
     table: &Table<'_, S, R>,
-    mut get_cell: impl FnMut(&Column<'_, S>, &R, usize, usize, usize, &mut String) -> Option<String>,
+    mut get_cell: impl FnMut(Slot<S>, &R, &mut String) -> Option<String>,
 ) -> TableData {
     let nrows = table.rows.len();
-    let mut columns: Vec<ColumnData> = table
-        .header
-        .columns
-        .iter()
-        .map(|col| ColumnData {
+    let mut columns: Vec<ColumnData> = Vec::with_capacity(table.header.columns.len());
+    let mut slots: Vec<Slot<S>> = Vec::with_capacity(table.header.columns.len());
+    let (mut num_i, mut opt_i, mut unk_i) = (0_usize, 0_usize, 0_usize);
+    for col in &table.header.columns {
+        columns.push(ColumnData {
             name: col.to_string(),
             values: Vec::with_capacity(nrows),
-        })
-        .collect();
+        });
+        let slot = match col {
+            Column::Stable(s) => Slot::Stable(*s),
+            Column::Abundance(_) | Column::IdConfidence(_) => {
+                let s = Slot::Number(num_i);
+                num_i += 1;
+                s
+            }
+            Column::Opt(_) => {
+                let s = Slot::Opt(opt_i);
+                opt_i += 1;
+                s
+            }
+            Column::Unknown(_) => {
+                let s = Slot::Unknown(unk_i);
+                unk_i += 1;
+                s
+            }
+        };
+        slots.push(slot);
+    }
     let mut buf = String::new();
     for row in &table.rows {
-        let (mut num_i, mut opt_i, mut unk_i) = (0_usize, 0_usize, 0_usize);
-        for (cd, col) in columns.iter_mut().zip(&table.header.columns) {
-            let val = get_cell(col, row, num_i, opt_i, unk_i, &mut buf);
-            match col {
-                Column::Abundance(_) | Column::IdConfidence(_) => num_i += 1,
-                Column::Opt(_) => opt_i += 1,
-                Column::Unknown(_) => unk_i += 1,
-                Column::Stable(_) => {}
-            }
-            cd.values.push(val);
+        for (cd, &slot) in columns.iter_mut().zip(&slots) {
+            cd.values.push(get_cell(slot, row, &mut buf));
         }
     }
     TableData { columns, nrows }
 }
 
 fn extract_sml(table: &Table<'_, SmlColumn, SmlRow<'_>>) -> TableData {
-    extract_table(table, |col, row, num_i, opt_i, unk_i, buf| match col {
-        Column::Stable(s) => match s {
+    extract_table(table, |slot, row, buf| match slot {
+        Slot::Stable(s) => match s {
             SmlColumn::SmlId => cell_to_opt(&row.sml_id, buf),
             SmlColumn::SmfIdRefs => list_to_opt(&row.smf_id_refs, buf),
             SmlColumn::DatabaseIdentifier => list_to_opt(&row.database_identifier, buf),
@@ -203,17 +222,15 @@ fn extract_sml(table: &Table<'_, SmlColumn, SmlRow<'_>>) -> TableData {
             SmlColumn::BestIdConfidenceMeasure => cell_to_opt(&row.best_id_confidence_measure, buf),
             SmlColumn::BestIdConfidenceValue => cell_dec_to_opt(&row.best_id_confidence_value),
         },
-        Column::Abundance(_) | Column::IdConfidence(_) => {
-            row.abundance.get(num_i).and_then(cell_dec_to_opt)
-        }
-        Column::Opt(_) => row.opt.get(opt_i).and_then(cell_text_to_opt),
-        Column::Unknown(_) => row.unknown.get(unk_i).and_then(raw_to_opt),
+        Slot::Number(idx) => row.abundance.get(idx).and_then(cell_dec_to_opt),
+        Slot::Opt(idx) => row.opt.get(idx).and_then(cell_text_to_opt),
+        Slot::Unknown(idx) => row.unknown.get(idx).and_then(raw_to_opt),
     })
 }
 
 fn extract_smf(table: &Table<'_, SmfColumn, SmfRow<'_>>) -> TableData {
-    extract_table(table, |col, row, num_i, opt_i, unk_i, buf| match col {
-        Column::Stable(s) => match s {
+    extract_table(table, |slot, row, buf| match slot {
+        Slot::Stable(s) => match s {
             SmfColumn::SmfId => cell_to_opt(&row.smf_id, buf),
             SmfColumn::SmeIdRefs => list_to_opt(&row.sme_id_refs, buf),
             SmfColumn::SmeIdRefAmbiguityCode => cell_to_opt(&row.sme_id_ref_ambiguity_code, buf),
@@ -229,17 +246,15 @@ fn extract_smf(table: &Table<'_, SmfColumn, SmfRow<'_>>) -> TableData {
                 cell_dec_to_opt(&row.retention_time_in_seconds_end)
             }
         },
-        Column::Abundance(_) | Column::IdConfidence(_) => {
-            row.abundance.get(num_i).and_then(cell_dec_to_opt)
-        }
-        Column::Opt(_) => row.opt.get(opt_i).and_then(cell_text_to_opt),
-        Column::Unknown(_) => row.unknown.get(unk_i).and_then(raw_to_opt),
+        Slot::Number(idx) => row.abundance.get(idx).and_then(cell_dec_to_opt),
+        Slot::Opt(idx) => row.opt.get(idx).and_then(cell_text_to_opt),
+        Slot::Unknown(idx) => row.unknown.get(idx).and_then(raw_to_opt),
     })
 }
 
 fn extract_sme(table: &Table<'_, SmeColumn, SmeRow<'_>>) -> TableData {
-    extract_table(table, |col, row, num_i, opt_i, unk_i, buf| match col {
-        Column::Stable(s) => match s {
+    extract_table(table, |slot, row, buf| match slot {
+        Slot::Stable(s) => match s {
             SmeColumn::SmeId => cell_to_opt(&row.sme_id, buf),
             SmeColumn::EvidenceInputId => cell_text_to_opt(&row.evidence_input_id),
             SmeColumn::DatabaseIdentifier => cell_text_to_opt(&row.database_identifier),
@@ -258,11 +273,9 @@ fn extract_sme(table: &Table<'_, SmeColumn, SmeRow<'_>>) -> TableData {
             SmeColumn::MsLevel => cell_to_opt(&row.ms_level, buf),
             SmeColumn::Rank => cell_to_opt(&row.rank, buf),
         },
-        Column::Abundance(_) | Column::IdConfidence(_) => {
-            row.id_confidence.get(num_i).and_then(cell_dec_to_opt)
-        }
-        Column::Opt(_) => row.opt.get(opt_i).and_then(cell_text_to_opt),
-        Column::Unknown(_) => row.unknown.get(unk_i).and_then(raw_to_opt),
+        Slot::Number(idx) => row.id_confidence.get(idx).and_then(cell_dec_to_opt),
+        Slot::Opt(idx) => row.opt.get(idx).and_then(cell_text_to_opt),
+        Slot::Unknown(idx) => row.unknown.get(idx).and_then(raw_to_opt),
     })
 }
 
