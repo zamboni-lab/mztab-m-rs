@@ -467,3 +467,119 @@ fn term_with_several_value_types_has_none_to_check() {
     );
     assert_eq!(obo.term("MS:1009999").and_then(|t| t.value_type), None);
 }
+
+#[test]
+fn deep_chain_wide_diamond_and_cycle_stress() {
+    use core::fmt::Write as _;
+    use mztab_m_obo::OwnedOntology;
+
+    // 1. 96-term deep chain exceeds LAZY_VISITED_THRESHOLD (64).
+    let mut chain = String::from("ontology: ms\n[Term]\nid: MS:0\nname: root\n");
+    for i in 1..96_usize {
+        writeln!(chain, "[Term]\nid: MS:{i}\nis_a: MS:{}", i - 1).expect("write");
+    }
+    let b_chain = Ontology::parse(&chain);
+    let o_chain = OwnedOntology::parse(&chain);
+    assert_eq!(
+        b_chain.clone().cover("MS"),
+        b_chain,
+        "idempotent Ontology::cover"
+    );
+    assert!(b_chain.is_descendant("MS:95", "MS:0"), "deep chain reach");
+    assert!(
+        o_chain.is_descendant("MS:95", "MS:0"),
+        "owned deep chain reach"
+    );
+    assert!(!b_chain.is_descendant("MS:95", "MS:999"), "deep chain miss");
+    assert!(
+        !o_chain.is_descendant("MS:95", "MS:999"),
+        "owned deep chain miss"
+    );
+
+    // 2. Wide fan-out (40 parents) exceeds INLINE_STACK_CAP (32) and exercises spill push/pop.
+    let mut fan = String::from("ontology: ms\n[Term]\nid: MS:0\nname: target\n");
+    let mut leaf = String::from("[Term]\nid: MS:100\nname: hub\n");
+    for i in 1..=40_usize {
+        writeln!(fan, "[Term]\nid: MS:{i}\nis_a: MS:0").expect("write");
+        writeln!(leaf, "is_a: MS:{i}").expect("write");
+    }
+    fan.push_str(&leaf);
+    let b_fan = Ontology::parse(&fan);
+    let o_fan = OwnedOntology::parse(&fan);
+    assert!(b_fan.is_descendant("MS:100", "MS:0"), "fanout reach");
+    assert!(o_fan.is_descendant("MS:100", "MS:0"), "owned fanout reach");
+    assert!(!b_fan.is_descendant("MS:100", "MS:999"), "fanout miss");
+    assert!(
+        !o_fan.is_descendant("MS:100", "MS:999"),
+        "owned fanout miss"
+    );
+
+    // 3. 40-level diamond DAG (2^40 paths) exceeds LAZY_VISITED_THRESHOLD (64) while
+    //    duplicate pre-transition entries sit on the stack, exercising the visited skip guard.
+    let mut dia = String::from("ontology: ms\n[Term]\nid: MS:0\n");
+    for lvl in 1..=40_usize {
+        let left = lvl * 2 - 1;
+        let right = lvl * 2;
+        if lvl == 1 {
+            writeln!(dia, "[Term]\nid: MS:{left}\nis_a: MS:0").expect("write");
+            writeln!(dia, "[Term]\nid: MS:{right}\nis_a: MS:0").expect("write");
+        } else {
+            let pl = (lvl - 1) * 2 - 1;
+            let pr = (lvl - 1) * 2;
+            writeln!(dia, "[Term]\nid: MS:{left}\nis_a: MS:{pl}\nis_a: MS:{pr}").expect("write");
+            writeln!(dia, "[Term]\nid: MS:{right}\nis_a: MS:{pl}\nis_a: MS:{pr}").expect("write");
+        }
+    }
+    writeln!(dia, "[Term]\nid: MS:99\nis_a: MS:79\nis_a: MS:80").expect("write");
+    let b_dia = Ontology::parse(&dia);
+    let o_dia = OwnedOntology::parse(&dia);
+    assert!(b_dia.is_descendant("MS:99", "MS:0"), "diamond reach");
+    assert!(o_dia.is_descendant("MS:99", "MS:0"), "owned diamond reach");
+    assert!(!b_dia.is_descendant("MS:99", "MS:999"), "diamond miss");
+    assert!(
+        !o_dia.is_descendant("MS:99", "MS:999"),
+        "owned diamond miss"
+    );
+
+    // 4. 3-node cycle and self-loop terminate cleanly.
+    let cyc = "ontology: ms\n\
+               [Term]\nid: MS:1\nis_a: MS:2\n\
+               [Term]\nid: MS:2\nis_a: MS:3\n\
+               [Term]\nid: MS:3\nis_a: MS:1\n\
+               [Term]\nid: MS:4\nis_a: MS:4\n";
+    let b_cyc = Ontology::parse(cyc);
+    let o_cyc = OwnedOntology::parse(cyc);
+    assert!(b_cyc.is_descendant("MS:1", "MS:3"), "3-cycle reach");
+    assert!(o_cyc.is_descendant("MS:1", "MS:3"), "owned 3-cycle reach");
+    assert!(!b_cyc.is_descendant("MS:1", "MS:4"), "3-cycle miss");
+    assert!(!o_cyc.is_descendant("MS:1", "MS:4"), "owned 3-cycle miss");
+    assert!(!b_cyc.is_descendant("MS:4", "MS:1"), "self-loop miss");
+    assert!(!o_cyc.is_descendant("MS:4", "MS:1"), "owned self-loop miss");
+
+    // 5. Duplicate node pushed onto the stack before crossing LAZY_VISITED_THRESHOLD (64)
+    //    and popped twice only after the visited bitset is allocated (exercises dfs.rs:96).
+    let mut dup = String::from(
+        "ontology: ms\n\
+         [Term]\nid: MS:0\n\
+         [Term]\nid: MS:1\nis_a: MS:0\nis_a: MS:101\n\
+         [Term]\nid: MS:2\nis_a: MS:0\nis_a: MS:1\n",
+    );
+    for i in 101..170_usize {
+        writeln!(dup, "[Term]\nid: MS:{i}\nis_a: MS:{}", i + 1).expect("write");
+    }
+    writeln!(dup, "[Term]\nid: MS:170\nis_a: MS:169").expect("write");
+    let b_dup = Ontology::parse(&dup);
+    let o_dup = OwnedOntology::parse(&dup);
+    assert!(
+        !b_dup.is_descendant("MS:2", "MS:999"),
+        "pre-transition duplicate miss"
+    );
+    assert!(
+        !o_dup.is_descendant("MS:2", "MS:999"),
+        "owned pre-transition duplicate miss"
+    );
+    assert!(
+        b_dup.is_descendant("MS:2", "MS:0"),
+        "pre-transition duplicate reach"
+    );
+}

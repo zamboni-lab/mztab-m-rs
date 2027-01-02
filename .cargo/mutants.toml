@@ -13,4 +13,11 @@ exclude_re = [
   # ignores a string it did not ask for, so asking for more only costs time.
   "needs_(key|str) -> bool with true",
   'replace && with \|\| in .*::needs_(key|str)',
+  # `dfs_descendant` lazily allocates its `visited` memoization bitset after `threshold`
+  # steps and skips pushing already-visited parents in addition to deduplicating on pop;
+  # varying the lazy-allocation step threshold, re-running the idempotent resize/mark
+  # block, or omitting the pre-push filter cannot change graph reachability (`bool`).
+  "replace > with (==|<|>=) in dfs_descendant",
+  'dfs\.rs:99:31: replace && with \|\| in dfs_descendant',
+  'dfs\.rs:111:16: delete ! in dfs_descendant',
 ]

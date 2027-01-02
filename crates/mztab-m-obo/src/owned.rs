@@ -1,5 +1,4 @@
-//! Owned, `'static` ontology backed by a single compact string buffer and
-//! flat sorted `u32`-indexed arenas (zero `unsafe`).
+//! Owned, `'static` ontology backed by a single string buffer and flat sorted arenas.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -110,7 +109,35 @@ impl OwnedOntology {
     /// Converts a borrowed [`Ontology`] into an [`OwnedOntology`].
     #[must_use]
     pub fn from_borrowed(ont: &Ontology<'_>) -> Self {
-        let mut buf = String::with_capacity(ont.terms.len().saturating_mul(32));
+        let mut arena_bytes = ont.data_version.map_or(0, str::len);
+        for &prefix in &ont.covered {
+            arena_bytes = arena_bytes.saturating_add(prefix.len());
+        }
+        for &(id, ref rec) in &ont.terms {
+            arena_bytes = arena_bytes
+                .saturating_add(id.len())
+                .saturating_add(rec.name.len())
+                .saturating_add(rec.value_type.map_or(0, str::len));
+            let s_start = usize::try_from(rec.syn_start).unwrap_or(0);
+            let s_len = usize::try_from(rec.syn_len).unwrap_or(0);
+            for &syn in s_start
+                .checked_add(s_len)
+                .and_then(|e| ont.synonyms.get(s_start..e))
+                .unwrap_or_default()
+            {
+                arena_bytes = arena_bytes.saturating_add(syn.len());
+            }
+            let p_start = usize::try_from(rec.par_start).unwrap_or(0);
+            let p_len = usize::try_from(rec.par_len).unwrap_or(0);
+            for &(parent_id, _) in p_start
+                .checked_add(p_len)
+                .and_then(|e| ont.parents.get(p_start..e))
+                .unwrap_or_default()
+            {
+                arena_bytes = arena_bytes.saturating_add(parent_id.len());
+            }
+        }
+        let mut buf = String::with_capacity(arena_bytes);
         let data_version = ont.data_version.map(|v| push_span(&mut buf, v));
         let mut covered = Vec::with_capacity(ont.covered.len());
         for &prefix in &ont.covered {
@@ -266,7 +293,7 @@ impl TermLookup for OwnedOntology {
         let Some((start_idx, _)) = self.find(accession) else {
             return false;
         };
-        dfs_descendant(start_idx, ancestor, |idx| {
+        dfs_descendant(start_idx, self.terms.len(), ancestor, |idx| {
             let parents = self
                 .terms
                 .get(idx)

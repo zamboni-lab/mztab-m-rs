@@ -3,12 +3,13 @@
 
 extern crate alloc;
 
+mod dfs;
 mod owned;
 mod parse;
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+use dfs::dfs_descendant;
 use mztab_m::cv::{Term, TermLookup};
 pub use owned::OwnedOntology;
 
@@ -34,10 +35,7 @@ pub(crate) struct TermRec<'a> {
 /// Borrowed slices (`name` and `synonyms`) keep any OBO backslash escapes
 /// verbatim.
 ///
-/// Terms, synonyms, and parent edges are stored in flat sorted arenas so
-/// lookups use binary search, `is_descendant` traverses `u32` indices with
-/// zero-allocation fast paths for self, missing, leaf, and 1-hop queries,
-/// and `PartialEq` is independent of stanza order.
+/// Terms, synonyms, and parent edges are stored in flat sorted arenas; `PartialEq` is independent of stanza order.
 ///
 /// An ontology *covers* (answers for) its own namespace only: the prefix
 /// its header's `ontology:` names (`ms` covers `MS`), or, without that
@@ -49,7 +47,7 @@ pub struct Ontology<'a> {
     pub(crate) terms: Vec<(&'a str, TermRec<'a>)>,
     pub(crate) synonyms: Vec<&'a str>,
     pub(crate) parents: Vec<(&'a str, u32)>,
-    pub(crate) covered: BTreeSet<&'a str>,
+    pub(crate) covered: Vec<&'a str>,
     pub(crate) data_version: Option<&'a str>,
 }
 
@@ -85,7 +83,9 @@ impl<'a> Ontology<'a> {
     /// ```
     #[must_use]
     pub fn cover(mut self, prefix: &'a str) -> Self {
-        self.covered.insert(prefix);
+        if let Err(at) = self.covered.binary_search(&prefix) {
+            self.covered.insert(at, prefix);
+        }
         self
     }
 
@@ -123,34 +123,9 @@ impl<'a> Ontology<'a> {
     }
 }
 
-pub(crate) fn dfs_descendant<'a, I>(
-    start_idx: usize,
-    ancestor: &str,
-    parents_at: impl Fn(usize) -> I,
-) -> bool
-where
-    I: Iterator<Item = (&'a str, u32)>,
-{
-    let start = u32::try_from(start_idx).unwrap_or(u32::MAX);
-    let mut seen = BTreeSet::from([start]);
-    let mut stack = alloc::vec![start];
-    while let Some(idx) = stack.pop() {
-        let i = usize::try_from(idx).unwrap_or(usize::MAX);
-        for (parent_id, parent_idx) in parents_at(i) {
-            if parent_id == ancestor {
-                return true;
-            }
-            if parent_idx != EXTERNAL_PARENT && seen.insert(parent_idx) {
-                stack.push(parent_idx);
-            }
-        }
-    }
-    false
-}
-
 impl TermLookup for Ontology<'_> {
     fn covers(&self, prefix: &str) -> bool {
-        self.covered.contains(prefix)
+        self.covered.binary_search(&prefix).is_ok()
     }
 
     fn term(&self, accession: &str) -> Option<Term<'_>> {
@@ -166,8 +141,8 @@ impl TermLookup for Ontology<'_> {
         })
     }
 
-    /// Follows `is_a` and `part_of` upwards; each term is visited once, so
-    /// cycles end.
+    /// Follows `is_a` and `part_of` upwards; shallow acyclic queries avoid
+    /// heap allocation and deeper or cyclic graphs switch to a visited bitset.
     fn is_descendant(&self, accession: &str, ancestor: &str) -> bool {
         if accession == ancestor {
             return false;
@@ -175,7 +150,7 @@ impl TermLookup for Ontology<'_> {
         let Some((start_idx, _)) = self.find(accession) else {
             return false;
         };
-        dfs_descendant(start_idx, ancestor, |idx| {
+        dfs_descendant(start_idx, self.terms.len(), ancestor, |idx| {
             let parents = self
                 .terms
                 .get(idx)

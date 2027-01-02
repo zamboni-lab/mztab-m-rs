@@ -1,6 +1,6 @@
 //! Lenient OBO 1.4 stanza and tag parser.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use mztab_m::cv::prefix;
@@ -22,7 +22,7 @@ pub(super) fn parse_ontology(text: &str) -> Ontology<'_> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut data_version: Option<&str> = None;
     let mut namespace: Option<&str> = None;
-    let mut covered: BTreeSet<&str> = BTreeSet::new();
+    let mut covered: Vec<&str> = Vec::new();
     let mut raw_terms: BTreeMap<&str, Entry<'_>> = BTreeMap::new();
     let mut stanza: Option<(Option<&str>, Entry<'_>)> = None;
     let mut in_header = true;
@@ -52,7 +52,7 @@ pub(super) fn parse_ontology(text: &str) -> Ontology<'_> {
 
 fn finalize<'a>(
     raw_terms: BTreeMap<&'a str, Entry<'a>>,
-    covered: BTreeSet<&'a str>,
+    covered: Vec<&'a str>,
     data_version: Option<&'a str>,
 ) -> Ontology<'a> {
     let ids: Vec<&'a str> = raw_terms.keys().copied().collect();
@@ -170,14 +170,15 @@ fn declare_value_type<'a>(entry: &mut Entry<'a>, kind: &'a str) {
 
 fn close<'a>(
     raw_terms: &mut BTreeMap<&'a str, Entry<'a>>,
-    covered: &mut BTreeSet<&'a str>,
+    covered: &mut Vec<&'a str>,
     namespace: Option<&'a str>,
     stanza: Option<(Option<&'a str>, Entry<'a>)>,
 ) {
     if let Some((Some(id), entry)) = stanza {
-        let own = namespace.is_none_or(|ns| ns.eq_ignore_ascii_case(prefix(id)));
-        if own {
-            covered.insert(prefix(id));
+        let pfx = prefix(id);
+        let own = namespace.is_none_or(|ns| ns.eq_ignore_ascii_case(pfx));
+        if own && let Err(at) = covered.binary_search(&pfx) {
+            covered.insert(at, pfx);
         }
         raw_terms.entry(id).or_insert(entry);
     }
